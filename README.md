@@ -2,6 +2,9 @@
 
 Native Android 3D quadrotor/hexacopter flight & combat simulator built with **Kotlin**, **OpenGL ES 3.0 (GLSL ES 3.00)**, **Jetpack Compose (Material 3)**, and a **zero-asset procedural `AudioTrack` sound engine**.
 
+## Direct APK Download
+- **Android 8.0+ (OpenGL ES 3.0, 15.2 MB signed debug APK):** [Download AEROSTRIKE-v1.0.0-debug.apk](https://github.com/nextgenixsupport/Aerostrike/raw/apk-download/AEROSTRIKE-v1.0.0-debug.apk)
+
 ## Features
 - **4 Procedural Biomes**: Coast (Gerstner ocean waves, Fresnel reflections, lighthouse, archipelago), Desert (dunes, sandstone mesas, oasis, FOB), City (skyscrapers with emissive night window grids, urban canyon winds), Mountain (glacial valley, alpine peaks, snowline, pines).
 - **Dynamic Weather & Time-of-Day**: Clear, Overcast/Fog, Rain, Storm (lightning + delayed thunder), Sandstorm, Snow/Blizzard + Dawn / Noon / Golden Hour / Dusk / Night atmospheric Rayleigh/Mie solver.
