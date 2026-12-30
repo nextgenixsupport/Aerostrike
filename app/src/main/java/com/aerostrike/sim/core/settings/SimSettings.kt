@@ -212,8 +212,8 @@ enum class OpticsMode(val label: String, val code: String) {
 }
 
 enum class BombType(val label: String, val code: String, val blastRadiusM: Float, val damage: Float, val dragCoeff: Float) {
-    HE_PRECISION("HE Precision", "HE", 16f, 140f, 0.012f),
-    CLUSTER("Cluster Pack", "CLU", 22f, 85f, 0.018f),
+    HE_PRECISION("HE Precision", "HE", 18f, 165f, 0.012f),
+    CLUSTER("Cluster Pack", "CLU", 24f, 95f, 0.018f),
     SMOKE_MARKER("Smoke Marker", "SMK", 6f, 0f, 0.014f)
 }
 
@@ -228,6 +228,7 @@ data class SimSettings(
     val invertPitch: Boolean = false,
     val invertYaw: Boolean = false,
     val autoHoverAssist: Boolean = true,
+    val aimAssistEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
 
     // Graphics & Performance
@@ -333,6 +334,7 @@ data class SimSettings(
             "invertPitch" to invertPitch.toString(),
             "invertYaw" to invertYaw.toString(),
             "autoHoverAssist" to autoHoverAssist.toString(),
+            "aimAssistEnabled" to aimAssistEnabled.toString(),
             "hapticFeedback" to hapticFeedback.toString(),
             "graphicsPreset" to "\"${graphicsPreset.name}\"",
             "targetFps" to targetFps.toString(),
@@ -405,6 +407,7 @@ data class SimSettings(
                 invertPitch = bool("invertPitch", d.invertPitch),
                 invertYaw = bool("invertYaw", d.invertYaw),
                 autoHoverAssist = bool("autoHoverAssist", d.autoHoverAssist),
+                aimAssistEnabled = bool("aimAssistEnabled", d.aimAssistEnabled),
                 hapticFeedback = bool("hapticFeedback", d.hapticFeedback),
                 graphicsPreset = enumVal("graphicsPreset", GraphicsPreset.entries.toTypedArray(), d.graphicsPreset),
                 targetFps = int("targetFps", d.targetFps),

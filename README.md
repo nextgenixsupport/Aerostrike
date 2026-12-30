@@ -2,10 +2,16 @@
 
 Native Android 3D unmanned-platform simulator built with **Kotlin**, **OpenGL ES 3.0 (GLSL ES 3.00 PBR)**, **Jetpack Compose (Material 3)**, **multi-part `.obj` models**, **real PBR/normal-mapped textures** (including CC0 Poly Haven assets), **SoundPool 44.1 kHz WAV SFX + real-time `AudioTrack` synthesis**, and **Android `VibrationEffect` haptics**.
 
-## Direct APK Download (`v2.0.0`)
-- **Android 8.0+ (OpenGL ES 3.0, ~18 MB signed debug APK):** [Download AEROSTRIKE-v2.0.0-debug.apk](https://github.com/nextgenixsupport/Aerostrike/raw/apk-download/AEROSTRIKE-v2.0.0-debug.apk)
+## Direct APK Download (`v2.1.0`)
+- **Android 8.0+ (OpenGL ES 3.0, ~17.2 MiB signed debug APK):** [Download AEROSTRIKE-v2.1.0-debug.apk](https://github.com/nextgenixsupport/Aerostrike/raw/apk-download/AEROSTRIKE-v2.1.0-debug.apk)
 
-## What's New in `v2.0.0`
+## What's New in `v2.1.0`
+- **Mission & Training Fixes:** Scrollable `BriefingScreen` with pinned `LAUNCH SORTIE`, compact 2-column `DebriefOverlay` & scrollable `PauseOverlay`/`SettingsScreen` rail (zero clipping on landscape phones), `TRN-02` City Slalom gates routed down the clear `x=+52m` skyscraper canyon avenue with obstacle clearance enforcement, platform compatibility checks (`AIRCRAFT ONLY` tags & 1-tap `USE QUAD`), and Android `BackHandler` navigation.
+- **Fair & Responsive Combat:** Gimbaled auto-lead aim assist (tracks forward-cone enemies even when pitching nose-down, toggleable in Settings), swept cylinder bullet hit checks (zero tunneling), enemy HP bars, next-gate & off-screen directional chevrons, gate radar blips, world-scaled CCIP blast ring, stronger autocannon/blast core, longer burst before overheat, and rebalanced AI turret/boat/interceptor accuracy & DPS.
+- **Controls & HUD:** DPI-scaled (`dp`) MIL-STD vector HUD (readable radar, compass, speed/alt tapes on 720p–1440p phones), zero-slop virtual sticks with dynamic `TURRET` / `DRIVE / STR` labels for USV/UGV, cancellation-safe `FIRE`/`DROP` triggers, clear `SAFE → ARMED` tap prompt, and clean input reset on restart/retry.
+- **Open World Upgrades:** Platform switcher & `SPAWN WAVE` button in `SandboxDrawer`, preserved sandbox toggles across biome switches, and weather/time quick chips on the Hangar screen.
+
+## Earlier in `v2.0.0`
 - **5 Distinct Unmanned Platforms (Individual Physics, Models, VFX & Audio):**
   - **Multirotor (`RQ-7 Kestrel` Quad / `MQ-12 Talon` Hex):** 6-DOF quaternion PID, Ground Effect, Vortex Ring State, rotor downwash rings
   - **VTOL Tilt-Rotor (`XV-14 Osprey`):** Continuous nacelle transition (`0° → 88°`) blending vertical rotor thrust into wing-borne aerodynamic lift

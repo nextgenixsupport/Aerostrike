@@ -134,7 +134,14 @@ data class RenderSnapshot(
     val stalling: Boolean,
     val engineSpool: Float,
     val turretYawOffsetRad: Float,
-    val onSurface: Boolean
+    val onSurface: Boolean,
+    // Gimbal lock & objective guidance telemetry
+    val lockedTargetId: Int,
+    val lockedTargetLabel: String?,
+    val lockedTargetHpRatio: Float,
+    val lockedTargetDistM: Float,
+    val lockedLeadPos: Vec3?,
+    val nextGateIndex: Int
 )
 
 class SimulationEngine(
@@ -199,17 +206,32 @@ class SimulationEngine(
     private val impBuffer = ArrayList<ImpactEvent>()
     private var lastThreat = AiThreatStatus(false, false, 0f, -1f, -1)
     private var lastAtmosphere = AtmosphereSolver.compute(timeHour, world.biome, weather)
-    private var lastCcip = CcipSolution(false, Vec3.ZERO, 0f, 16f, false)
+    private var lastCcip = CcipSolution(false, Vec3.ZERO, 0f, 18f, false)
+    private var lockedTargetId = -1
+    private var lockedTargetLabel: String? = null
+    private var lockedTargetHpRatio = 0f
+    private var lockedTargetDistM = -1f
+    private var lockedLeadPos: Vec3? = null
 
     init {
         loadMission(activeSpec, AirframeType.RECON_QUAD, hangarMode = true)
     }
 
-    fun loadMission(spec: MissionSpec, airframe: AirframeType, hangarMode: Boolean = false) {
+    fun loadMission(
+        spec: MissionSpec,
+        airframe: AirframeType,
+        hangarMode: Boolean = false,
+        preserveSandboxFlags: Boolean = false
+    ) {
         // Naval USV automatically deploys in Coast ocean biome if another biome had no sea
         val effectiveBiome = if (airframe.category == PlatformCategory.NAVAL_USV && spec.biome != BiomeType.COAST) {
             BiomeType.COAST
         } else spec.biome
+
+        val prevGod = godMode
+        val prevInf = infiniteAmmoOverride
+        val prevWeather = weather
+        val prevHour = timeHour
 
         activeSpec = spec.copy(biome = effectiveBiome)
         hangarPreview = hangarMode
@@ -218,11 +240,11 @@ class SimulationEngine(
         wasMissionEnded = false
         world = BiomeWorld(effectiveBiome)
         worldRevision++
-        weather = spec.weather
-        timeHour = spec.timeOfDay.hour
+        weather = if (preserveSandboxFlags) prevWeather else spec.weather
+        timeHour = if (preserveSandboxFlags) prevHour else spec.timeOfDay.hour
         weaponsArmed = false
-        godMode = false
-        infiniteAmmoOverride = spec.infiniteAmmo
+        godMode = if (preserveSandboxFlags) prevGod else false
+        infiniteAmmoOverride = if (preserveSandboxFlags) prevInf else spec.infiniteAmmo
         selectedBombType = BombType.HE_PRECISION
         opticsMode = if (spec.timeOfDay == TimeOfDayPreset.NIGHT && spec.id == "mis_blackout") {
             OpticsMode.NVG
@@ -231,17 +253,11 @@ class SimulationEngine(
         physics.airframe = airframe
         physics.flightMode = settings.defaultFlightMode
 
-        // Platform-appropriate spawn placement
-        val spawn = when (airframe.category) {
-            PlatformCategory.NAVAL_USV -> Vec3(110f, 0.35f, 340f)
-            PlatformCategory.LAND_UGV -> {
-                val p = world.padPositions.firstOrNull() ?: Vec3(0f, world.heightAt(0f, 220f), 220f)
-                Vec3(p.x, world.heightAt(p.x, p.z) + 0.12f, p.z)
-            }
-            PlatformCategory.FIXED_WING -> world.spawnPos + Vec3(0f, 46f, 80f)
-            else -> world.spawnPos
-        }
+        // Platform- and mission-appropriate spawn placement
+        val spawn = computeSpawnPosition(activeSpec, airframe)
 
+        // Reset stale controls so restarts/retries never start diving or firing
+        currentInput = PilotInput()
         physics.reset(spawn, 0f)
         ballistics.reset()
         ai.clear()
@@ -266,93 +282,235 @@ class SimulationEngine(
         damageFlash = 0f
         lightningFlash = 0f
         dropLatch = false
+        lockedTargetId = -1
+        lockedTargetLabel = null
+        lockedTargetHpRatio = 0f
+        lockedTargetDistM = -1f
+        lockedLeadPos = null
 
-        spawnMissionEntities(activeSpec)
+        spawnMissionEntities(activeSpec, spawn)
         latestSnapshot = buildSnapshot()
     }
 
-    private fun spawnMissionEntities(spec: MissionSpec) {
+    private fun computeSpawnPosition(spec: MissionSpec, airframe: AirframeType): Vec3 = when (airframe.category) {
+        PlatformCategory.NAVAL_USV -> {
+            // Find guaranteed deep open ocean coordinate near Coast spawn
+            val candidates = listOf(
+                Vec3(150f, 0.35f, 360f),
+                Vec3(110f, 0.35f, 340f),
+                Vec3(220f, 0.35f, 380f)
+            )
+            candidates.firstOrNull { !world.hasWater || world.heightAt(it.x, it.z) < -1.5f } ?: Vec3(150f, 0.35f, 360f)
+        }
+        PlatformCategory.LAND_UGV -> {
+            val p = world.padPositions.firstOrNull() ?: Vec3(0f, world.heightAt(0f, 220f), 220f)
+            Vec3(p.x, world.heightAt(p.x, p.z) + 0.12f, p.z)
+        }
+        PlatformCategory.FIXED_WING -> {
+            val altBoost = if (spec.id == "trn_hover") 8f else 36f
+            world.spawnPos + Vec3(0f, altBoost, 80f)
+        }
+        else -> {
+            val altBoost = if (spec.id == "trn_ccip") 18f else 0f
+            world.spawnPos + Vec3(0f, altBoost, 0f)
+        }
+    }
+
+    fun respawnOpenWorldEnemies() {
+        if (activeSpec.category != com.aerostrike.sim.core.modes.PlayModeCategory.OPEN_WORLD) return
+        ai.clear()
+        spawnEnemyWaves(activeSpec, physics.state.pos)
+        latestSnapshot = buildSnapshot()
+    }
+
+    fun switchAirframeInPlace(airframe: AirframeType) {
+        if (airframe.category == PlatformCategory.NAVAL_USV && world.biome != BiomeType.COAST) {
+            loadMission(
+                MissionCatalog.openWorldSpec(BiomeType.COAST, weather, TimeOfDayPreset.GOLDEN),
+                airframe,
+                hangarMode = false,
+                preserveSandboxFlags = true
+            )
+            return
+        }
+        physics.airframe = airframe
+        val spawn = computeSpawnPosition(activeSpec, airframe)
+        currentInput = PilotInput()
+        physics.reset(spawn, 0f)
+        ammo = airframe.maxAmmo
+        bombs = airframe.maxBombs
+        lockedTargetId = -1
+        lockedLeadPos = null
+        latestSnapshot = buildSnapshot()
+    }
+
+    private fun spawnMissionEntities(spec: MissionSpec, playerSpawn: Vec3) {
+        if (spec.gateCount > 0) {
+            val rawPoints = ArrayList<Vec3>(spec.gateCount)
+            for (i in 0 until spec.gateCount) {
+                val t = (i + 1).toFloat()
+                val spacingZ = when (spec.id) {
+                    "trn_hover" -> 52f
+                    "trn_slalom" -> 76f
+                    else -> 82f
+                }
+                val gz = world.spawnPos.z - t * spacingZ
+                var gx = when (spec.id) {
+                    "trn_slalom" -> {
+                        // Follow the clear x=+52m skyscraper avenue between block columns gx=0 and gx=1
+                        val entryBlend = ((i + 1) / 2f).coerceAtMost(1f)
+                        52f * entryBlend + sin(t * 0.9f) * 7f
+                    }
+                    "trn_hover" -> world.spawnPos.x + sin(t * 0.85f) * 28f
+                    else -> world.spawnPos.x + sin(t * 0.85f) * 46f
+                }
+                // Verify zero overlap with any building/obstacle box
+                for (attempt in 0 until 8) {
+                    var hit = false
+                    for (b in world.boxes) {
+                        val pad = 16f
+                        if (gx > b.minX - pad && gx < b.maxX + pad && gz > b.minZ - pad && gz < b.maxZ + pad) {
+                            gx = if (kotlin.math.abs(52f - (b.minX - pad)) < kotlin.math.abs(52f - (b.maxX + pad))) {
+                                b.minX - pad - 2f
+                            } else {
+                                b.maxX + pad + 2f
+                            }
+                            hit = true
+                        }
+                    }
+                    if (!hit) break
+                }
+                val baseH = world.surfaceHeightAt(gx, gz, 0f)
+                val altOff = when (spec.id) {
+                    "trn_hover" -> 10f + (i % 2) * 5f
+                    "trn_slalom" -> 22f + (i % 3) * 6f
+                    else -> 24f + (i % 3) * 8f
+                }
+                rawPoints.add(Vec3(gx, max(baseH, world.waterLevel) + altOff, gz))
+            }
+            val gateRadius = if (spec.id == "trn_hover") 15f else 16f
+            for (i in rawPoints.indices) {
+                val p = rawPoints[i]
+                val next = rawPoints.getOrNull(i + 1) ?: (p + Vec3(0f, 0f, -20f))
+                val dir = next - p
+                val yaw = kotlin.math.atan2(-dir.x, -dir.z)
+                gates.add(FlightGate(i, p, yaw, gateRadius))
+            }
+        }
+        spawnEnemyWaves(spec, playerSpawn)
+    }
+
+    private fun spawnEnemyWaves(spec: MissionSpec, playerSpawn: Vec3) {
         val densityScale = if (spec.category == com.aerostrike.sim.core.modes.PlayModeCategory.OPEN_WORLD) {
             settings.enemyAiDensity.coerceAtLeast(0.25f)
         } else 1f
-        val rng = java.util.Random(spec.id.hashCode().toLong() + 42L)
+        val rng = java.util.Random(spec.id.hashCode().toLong() + 42L + (simTimeSec * 100f).toLong())
+        val minSpawnClearance = 125f
 
-        if (spec.gateCount > 0) {
-            for (i in 0 until spec.gateCount) {
-                val t = (i + 1).toFloat()
-                val gx = world.spawnPos.x + sin(t * 0.72f) * (if (spec.id == "trn_slalom") 34f else 55f)
-                val gz = world.spawnPos.z - t * (if (spec.id == "trn_hover") 48f else 78f)
-                val baseH = world.surfaceHeightAt(gx, gz, 0f)
-                val altOff = if (spec.id == "trn_hover") 9f + (i % 2) * 5f else 22f + (i % 3) * 8f
-                gates.add(FlightGate(i, Vec3(gx, max(baseH, world.waterLevel) + altOff, gz), 0f, 12f))
-            }
-        }
         for (i in 0 until spec.rangeTargets) {
-            val spreadX = (i - (spec.rangeTargets - 1) * 0.5f) * 48f
-            val gz = world.spawnPos.z - 125f - (i % 2) * 55f
-            val gy = world.surfaceHeightAt(world.spawnPos.x + spreadX, gz, 0f)
-            ai.spawn(NpcType.TARGET_BUOY, Faction.ENEMY, Vec3(world.spawnPos.x + spreadX, gy + 1.5f, gz), isObjective = true)
+            val spreadX = (i - (spec.rangeTargets - 1) * 0.5f) * 42f
+            val tx = world.spawnPos.x + spreadX
+            val tz = world.spawnPos.z - 120f - (i % 2) * 48f
+            val gy = world.surfaceHeightAt(tx, tz, 0f)
+            ai.spawn(NpcType.TARGET_BUOY, Faction.ENEMY, Vec3(tx, gy + 1.5f, tz), isObjective = true)
         }
         val nTurrets = (spec.enemyTurrets * densityScale).toInt().let { if (spec.enemyTurrets > 0) max(1, it) else 0 }
         for (i in 0 until nTurrets) {
-            ai.spawn(NpcType.AA_TURRET, Faction.ENEMY, pickTacticalSpot(i, nTurrets, rng, spec.biome == BiomeType.CITY), isObjective = true)
+            ai.spawn(
+                NpcType.AA_TURRET, Faction.ENEMY,
+                pickTacticalSpot(i, nTurrets, rng, spec.biome == BiomeType.CITY, playerSpawn, minSpawnClearance),
+                isObjective = true
+            )
         }
         val nRadars = (spec.enemyRadars * densityScale).toInt().let { if (spec.enemyRadars > 0) max(1, it) else 0 }
         for (i in 0 until nRadars) {
-            ai.spawn(NpcType.RADAR_SITE, Faction.ENEMY, pickTacticalSpot(i + 5, nRadars + 5, rng, spec.biome == BiomeType.CITY), isObjective = true)
+            ai.spawn(
+                NpcType.RADAR_SITE, Faction.ENEMY,
+                pickTacticalSpot(i + 5, nRadars + 5, rng, spec.biome == BiomeType.CITY, playerSpawn, minSpawnClearance),
+                isObjective = true
+            )
         }
         val nTrucks = (spec.enemyTrucks * densityScale).toInt().let { if (spec.enemyTrucks > 0) max(1, it) else 0 }
         for (i in 0 until nTrucks) {
             val route = world.roadRoutes.getOrNull(i % max(1, world.roadRoutes.size))
-            val start = route?.points?.getOrNull(i % route.points.size)
-                ?: Vec3(-120f + i * 65f, world.heightAt(-120f + i * 65f, -60f), -60f)
-            ai.spawn(NpcType.CONVOY_TRUCK, Faction.ENEMY, start + Vec3(0f, 1.2f, 0f), route = route, isObjective = true)
+            val start = route?.points?.firstOrNull { (it - playerSpawn).lengthXZ() >= minSpawnClearance }
+                ?: route?.points?.getOrNull(i % max(1, route.points.size))
+                ?: Vec3(-140f + i * 75f, world.heightAt(-140f + i * 75f, -90f), -90f)
+            val startIdx = route?.points?.indexOf(start)?.coerceAtLeast(0) ?: 0
+            val u = ai.spawn(NpcType.CONVOY_TRUCK, Faction.ENEMY, start + Vec3(0f, 1.2f, 0f), route = route, isObjective = true)
+            u.waypointIdx = startIdx
         }
         val nBoats = (spec.enemyBoats * densityScale).toInt().let { if (spec.enemyBoats > 0) max(1, it) else 0 }
         for (i in 0 until nBoats) {
             val route = world.seaRoutes.getOrNull(i % max(1, world.seaRoutes.size))
-            val start = route?.points?.getOrNull((i * 2) % route.points.size) ?: Vec3(220f + i * 90f, 1f, 200f)
-            ai.spawn(NpcType.PATROL_BOAT, Faction.ENEMY, start + Vec3(0f, 1f, 0f), route = route, isObjective = true)
+            val farPts = route?.points?.filter { (it - playerSpawn).lengthXZ() >= minSpawnClearance + 40f }
+            val start = farPts?.getOrNull(i % max(1, farPts.size))
+                ?: route?.points?.getOrNull((i * 2 + 1) % max(1, route.points.size))
+                ?: Vec3(260f + i * 95f, 1f, -120f)
+            val startIdx = route?.points?.indexOf(start)?.coerceAtLeast(0) ?: 0
+            val u = ai.spawn(NpcType.PATROL_BOAT, Faction.ENEMY, start + Vec3(0f, 1f, 0f), route = route, isObjective = true)
+            u.waypointIdx = startIdx
         }
         val nDrones = (spec.enemyInterceptors * densityScale).toInt().let { if (spec.enemyInterceptors > 0) max(1, it) else 0 }
         for (i in 0 until nDrones) {
             val a = i * 2.1f + 0.6f
-            val r = 210f + i * 45f
+            val r = 220f + i * 48f
             val x = cos(a) * r
-            val z = -120f + sin(a) * r
-            val y = world.supportHeightBelow(Vec3(x, 120f, z), 0f) + 34f + (i % 2) * 14f
+            val z = -140f + sin(a) * r
+            val y = world.supportHeightBelow(Vec3(x, 120f, z), 0f) + 32f + (i % 2) * 12f
             ai.spawn(NpcType.INTERCEPT_DRONE, Faction.ENEMY, Vec3(x, y, z), isObjective = true)
         }
         if (spec.category != com.aerostrike.sim.core.modes.PlayModeCategory.TRAINING) {
             for (i in 0 until settings.friendlyAiCount) {
-                ai.spawn(NpcType.WINGMAN, Faction.PLAYER, world.spawnPos + Vec3(if (i % 2 == 0) 20f else -20f, 12f, 18f), isObjective = false)
+                ai.spawn(NpcType.WINGMAN, Faction.PLAYER, playerSpawn + Vec3(if (i % 2 == 0) 20f else -20f, 12f, 18f), isObjective = false)
             }
         }
     }
 
-    private fun pickTacticalSpot(idx: Int, total: Int, rng: java.util.Random, preferRoof: Boolean): Vec3 {
+    private fun pickTacticalSpot(
+        idx: Int,
+        total: Int,
+        rng: java.util.Random,
+        preferRoof: Boolean,
+        playerSpawn: Vec3,
+        minClearance: Float
+    ): Vec3 {
         if (preferRoof) {
-            val roofBoxes = world.boxes.filter { it.height > 20f && it.height < 95f }
-            if (roofBoxes.isNotEmpty()) {
-                val b = roofBoxes[(idx * 7 + 3) % roofBoxes.size]
+            val midRoofs = world.boxes.filter {
+                it.height in 18f..58f && kotlin.math.hypot(it.cx - playerSpawn.x, it.cz - playerSpawn.z) >= minClearance
+            }.ifEmpty {
+                world.boxes.filter { it.height in 16f..95f }
+            }
+            if (midRoofs.isNotEmpty()) {
+                val b = midRoofs[(idx * 5 + 2) % midRoofs.size]
                 return Vec3(b.cx, b.topY + 0.5f, b.cz)
             }
         }
         val anchorBoxes = world.boxes.filter { it.height in 6f..14f }
         if (idx < anchorBoxes.size) {
             val b = anchorBoxes[idx]
-            val ox = b.cx + (if (idx % 2 == 0) b.halfX + 10f else -(b.halfX + 10f))
-            val oz = b.cz + 8f
-            return Vec3(ox, max(world.heightAt(ox, oz), world.waterLevel) + 0.4f, oz)
+            val ox = b.cx + (if (idx % 2 == 0) b.halfX + 12f else -(b.halfX + 12f))
+            val oz = b.cz + 10f
+            if (kotlin.math.hypot(ox - playerSpawn.x, oz - playerSpawn.z) >= minClearance) {
+                return Vec3(ox, max(world.heightAt(ox, oz), world.waterLevel) + 0.4f, oz)
+            }
         }
-        val angle = -1.9f + (idx.toFloat() / max(1, total)) * 3.0f
-        val dist = 175f + rng.nextFloat() * 190f
-        val x = world.spawnPos.x + sin(angle) * dist
-        val z = world.spawnPos.z - cos(angle) * dist
-        if (world.hasWater && world.heightAt(x, z) < world.waterLevel + 1.5f) {
-            return Vec3(-60f + idx * 32f, max(3f, world.heightAt(-60f + idx * 32f, -260f)), -260f)
+        for (attempt in 0 until 8) {
+            val angle = -1.7f + ((idx + attempt * 0.37f) / max(1, total)) * 3.0f
+            val dist = 175f + rng.nextFloat() * 190f
+            val x = world.spawnPos.x + sin(angle) * dist
+            val z = world.spawnPos.z - cos(angle) * dist
+            if (kotlin.math.hypot(x - playerSpawn.x, z - playerSpawn.z) < minClearance) continue
+            if (world.hasWater && world.heightAt(x, z) < world.waterLevel + 1.5f) {
+                val fx = -140f + idx * 38f
+                val fz = -280f + (idx % 2) * 36f
+                return Vec3(fx, max(3f, world.heightAt(fx, fz)), fz)
+            }
+            return Vec3(x, max(world.heightAt(x, z), world.waterLevel) + 0.4f, z)
         }
-        return Vec3(x, max(world.heightAt(x, z), world.waterLevel) + 0.4f, z)
+        val fx = -100f + idx * 38f
+        val fz = -240f
+        return Vec3(fx, max(world.heightAt(fx, fz), world.waterLevel) + 0.4f, fz)
     }
 
     fun toggleArm() {
@@ -390,7 +548,7 @@ class SimulationEngine(
     }
 
     fun respawnAtPad() {
-        loadMission(activeSpec, physics.airframe, hangarMode = false)
+        loadMission(activeSpec, physics.airframe, hangarMode = false, preserveSandboxFlags = activeSpec.category == com.aerostrike.sim.core.modes.PlayModeCategory.OPEN_WORLD)
     }
 
     fun update(frameDtRaw: Float) {
@@ -439,6 +597,66 @@ class SimulationEngine(
         latestSnapshot = buildSnapshot()
     }
 
+    /**
+     * Gimbaled weapon target lock: acquires best alive enemy within forward sight cone
+     * (independent of quadcopter forward pitch tilt!) and computes 1st-order ballistic lead.
+     */
+    private fun updateGimbalLock(isSurfacePlatform: Boolean, yawOnly: Float): Vec3 {
+        val baseDir = if (isSurfacePlatform) {
+            Quat.fromAxisAngle(Vec3.UP, yawOnly + physics.state.turretYawOffsetRad).rotate(Vec3(0f, 0.03f, -1f)).normalized()
+        } else {
+            // Level forward sightline matching chase/HUD forward look rather than pitching into dirt!
+            Quat.fromAxisAngle(Vec3.UP, yawOnly).rotate(Vec3(0f, -0.06f, -1f)).normalized()
+        }
+        val muzzleOrigin = physics.state.pos + Vec3(0f, if (isSurfacePlatform) 1.3f else -0.2f, 0f)
+        if (!settings.aimAssistEnabled || physics.state.crashed) {
+            lockedTargetId = -1; lockedTargetLabel = null; lockedTargetHpRatio = 0f; lockedTargetDistM = -1f; lockedLeadPos = null
+            return baseDir
+        }
+
+        val maxRange = if (isSurfacePlatform) 460f else 420f
+        val minCos = cos((if (isSurfacePlatform) 24.0 else 25.0) * Math.PI / 180.0).toFloat()
+        var bestUnit: NpcUnit? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        var bestAimPt = Vec3.ZERO
+        var bestDist = 0f
+
+        for (i in ai.units.indices) {
+            val u = ai.units[i]
+            if (!u.alive || u.faction != Faction.ENEMY) continue
+            val center = u.pos + Vec3(0f, u.type.hitCenterY, 0f)
+            val toU = center - muzzleOrigin
+            val dist = toU.length()
+            if (dist < 4f || dist > maxRange) continue
+            val dirU = toU / dist
+            val align = dirU.dot(baseDir)
+            if (align < minCos) continue
+            // Slight bias toward objectives & closer threats within the sight cone
+            val objBonus = if (u.isObjectiveTarget) 0.03f else 0f
+            val scoreVal = align + objBonus - (dist / maxRange) * 0.06f
+            if (scoreVal > bestScore) {
+                bestScore = scoreVal
+                bestUnit = u
+                bestDist = dist
+                // 1st-order lead + slight gravity drop compensation for 310 m/s rounds
+                val flightT = (dist / 310f).coerceIn(0f, 1.6f)
+                bestAimPt = center + u.vel * flightT + Vec3(0f, 0.5f * 9.81f * flightT * flightT * 0.65f, 0f)
+            }
+        }
+
+        return if (bestUnit != null) {
+            lockedTargetId = bestUnit.id
+            lockedTargetLabel = bestUnit.type.label
+            lockedTargetHpRatio = (bestUnit.hp / bestUnit.type.maxHp).coerceIn(0f, 1f)
+            lockedTargetDistM = bestDist
+            lockedLeadPos = bestAimPt
+            (bestAimPt - muzzleOrigin).normalized()
+        } else {
+            lockedTargetId = -1; lockedTargetLabel = null; lockedTargetHpRatio = 0f; lockedTargetDistM = -1f; lockedLeadPos = null
+            baseDir
+        }
+    }
+
     private fun fixedTick(dt: Float) {
         missionTimeSec += dt
         ballistics.updateTimers(dt)
@@ -454,21 +672,24 @@ class SimulationEngine(
         if (physics.state.speedMs > maxSpeedObserved) maxSpeedObserved = physics.state.speedMs
 
         val isSurfacePlatform = physics.airframe.category == PlatformCategory.NAVAL_USV || physics.airframe.category == PlatformCategory.LAND_UGV
+        val yawOnly = physics.state.rot.toYawPitchRoll().x
         val aimRot = if (isSurfacePlatform) {
-            physics.state.rot * Quat.fromAxisAngle(Vec3.UP, physics.state.turretYawOffsetRad)
-        } else physics.state.rot
+            Quat.fromAxisAngle(Vec3.UP, yawOnly + physics.state.turretYawOffsetRad)
+        } else {
+            Quat.fromAxisAngle(Vec3.UP, yawOnly)
+        }
+        val gunAimDir = updateGimbalLock(isSurfacePlatform, yawOnly)
 
         val inf = infiniteAmmoOverride || activeSpec.infiniteAmmo
         if (weaponsArmed && !physics.state.crashed) {
             if (effectiveInput.fireGun && (inf || ammo > 0)) {
-                val noseDir = aimRot.rotate(Vec3(0f, if (isSurfacePlatform) 0.04f else -0.05f, -1f)).normalized()
-                val muzzlePos = physics.state.pos + noseDir * (if (isSurfacePlatform) 2.2f else 1.2f) +
-                    aimRot.rotate(Vec3(0f, if (isSurfacePlatform) 1.3f else -0.2f, 0f))
-                if (ballistics.fireAutocannon(muzzlePos, noseDir, physics.state.vel)) {
+                val muzzlePos = physics.state.pos + gunAimDir * (if (isSurfacePlatform) 2.2f else 1.2f) +
+                    Vec3(0f, if (isSurfacePlatform) 1.3f else -0.2f, 0f)
+                if (ballistics.fireAutocannon(muzzlePos, gunAimDir, physics.state.vel)) {
                     if (!inf) ammo = max(0, ammo - 1)
                     shotsFired++
-                    physics.applyRecoil(noseDir * -0.45f)
-                    screenShake = (screenShake + 0.06f).coerceAtMost(1f)
+                    physics.applyRecoil(gunAimDir * -0.35f)
+                    screenShake = (screenShake + 0.045f).coerceAtMost(1f)
                     audioEvents.add(AudioEvent.GunFire)
                     hapticEvents.add(HapticEvent.GunTick)
                 }
@@ -491,12 +712,19 @@ class SimulationEngine(
         }
         if (!effectiveInput.dropBomb) dropLatch = false
 
-        // CCIP predictor (air bomb drop OR parabolic mortar shell arc for USV/UGV!)
-        val ccipStartPos = if (isSurfacePlatform) physics.state.pos + Vec3(0f, 2.2f, 0f) else physics.state.pos
+        // Exact CCIP predictor (air bomb drop OR parabolic mortar shell arc matching launchMortar 1:1!)
         val ccipStartVel = if (isSurfacePlatform) {
-            aimRot.rotate(Vec3(0f, 0f, -1f)) * 68f + Vec3(0f, 36.2f, 0f)
+            aimRot.rotate(Vec3(0f, 0f, -1f)) * 68f + Vec3(0f, 34f, 0f)
         } else physics.state.vel
-        lastCcip = ballistics.computeCcip(ccipStartPos, ccipStartVel, physics.state.windAtDrone, selectedBombType, world, simTimeSec)
+        lastCcip = ballistics.computeCcip(
+            dropPos = physics.state.pos,
+            droneVel = ccipStartVel,
+            wind = physics.state.windAtDrone,
+            type = selectedBombType,
+            world = world,
+            timeSec = simTimeSec,
+            isMortar = isSurfacePlatform
+        )
 
         expBuffer.clear()
         impBuffer.clear()
@@ -517,15 +745,19 @@ class SimulationEngine(
             if (!e.isSmoke && e.damage > 0f) {
                 for (u in ai.units) {
                     if (!u.alive) continue
-                    val d = (u.pos - e.pos).length()
-                    if (d <= e.radius + u.type.radiusM) {
-                        val falloff = (1f - d / (e.radius + u.type.radiusM + 1f)).coerceIn(0.25f, 1f)
+                    val uCenter = u.pos + Vec3(0f, u.type.hitCenterY, 0f)
+                    val d = (uCenter - e.pos).length()
+                    val maxR = e.radius + u.type.radiusM
+                    if (d <= maxR) {
+                        // Inner lethal core (45% of radius deals full damage!)
+                        val coreR = maxR * 0.45f
+                        val falloff = if (d <= coreR) 1f else (1f - (d - coreR) / (maxR - coreR)).coerceIn(0.35f, 1f)
                         damageUnit(u, e.damage * falloff)
                     }
                 }
-                if (!godMode && settings.crashDamageEnabled && dist < e.radius * 0.85f) {
-                    physics.applyDamage(e.damage * 0.35f * (1f - dist / (e.radius * 0.85f)), true)
-                    damageFlash = 0.7f
+                if (!godMode && settings.crashDamageEnabled && dist < e.radius * 0.72f) {
+                    physics.applyDamage(e.damage * 0.25f * (1f - dist / (e.radius * 0.72f)), true)
+                    damageFlash = 0.6f
                     hapticEvents.add(HapticEvent.HitImpact)
                 }
             }
@@ -547,12 +779,19 @@ class SimulationEngine(
     }
 
     private fun resolveProjectileEntityHits() {
+        val assistBonus = if (settings.aimAssistEnabled) 1.8f else 0.8f
         for (p in ballistics.projectiles) {
             if (!p.active) continue
             if (p.faction == Faction.PLAYER) {
                 for (u in ai.units) {
                     if (!u.alive || u.faction == Faction.PLAYER) continue
-                    if ((p.pos - (u.pos + Vec3(0f, 1.5f, 0f))).length() <= u.type.radiusM + 1.4f) {
+                    val hit = ballistics.segmentHitsTargetCylinder(
+                        p.prevPos, p.pos,
+                        u.pos.x, u.pos.y + u.type.hitCenterY, u.pos.z,
+                        u.type.hitHalfH + 0.6f,
+                        u.type.radiusM + assistBonus
+                    )
+                    if (hit) {
                         p.active = false
                         shotsHit++
                         hitMarkerTimer = 1.0f
@@ -563,11 +802,16 @@ class SimulationEngine(
                     }
                 }
             } else if (!physics.state.crashed && !godMode) {
-                if ((p.pos - physics.state.pos).length() < 2.6f) {
+                val hitPlayer = ballistics.segmentHitsTargetCylinder(
+                    p.prevPos, p.pos,
+                    physics.state.pos.x, physics.state.pos.y, physics.state.pos.z,
+                    1.2f, 2.2f
+                )
+                if (hitPlayer) {
                     p.active = false
                     physics.applyDamage(p.damage, settings.crashDamageEnabled)
-                    damageFlash = (damageFlash + 0.55f).coerceAtMost(1f)
-                    screenShake = (screenShake + 0.35f).coerceAtMost(1.2f)
+                    damageFlash = (damageFlash + 0.45f).coerceAtMost(1f)
+                    screenShake = (screenShake + 0.28f).coerceAtMost(1.2f)
                     audioEvents.add(AudioEvent.CrashImpact)
                     hapticEvents.add(HapticEvent.HitImpact)
                 }
@@ -631,6 +875,7 @@ class SimulationEngine(
             ObjectiveKind.DESTROY_TARGETS -> ai.units.count { it.isObjectiveTarget && !it.alive }
             else -> 0
         }
+        val nextGateIdx = gates.firstOrNull { !it.passed }?.index ?: -1
 
         val alertPair: Pair<String?, Int> = when {
             st.crashed -> "PLATFORM LOST — PRESS RETRY" to 2
@@ -641,7 +886,7 @@ class SimulationEngine(
             st.vortexRingActive -> "CAUTION: VORTEX RING STATE" to 1
             ballistics.gunOverheated -> "WEAPON OVERHEAT" to 1
             st.windAtDrone.length() > 12f -> "WIND SHEAR ${String.format(java.util.Locale.US, "%.0f", st.windAtDrone.length())} m/s" to 1
-            !weaponsArmed && activeSpec.objectiveKind == ObjectiveKind.DESTROY_TARGETS -> "WEAPONS SAFE — TOGGLE ARM" to 0
+            !weaponsArmed && activeSpec.objectiveKind == ObjectiveKind.DESTROY_TARGETS -> "TAP SAFE → ARMED TO FIRE" to 0
             else -> null to 0
         }
 
@@ -710,7 +955,13 @@ class SimulationEngine(
             stalling = st.stalling,
             engineSpool = st.engineSpool,
             turretYawOffsetRad = st.turretYawOffsetRad,
-            onSurface = st.onSurface
+            onSurface = st.onSurface,
+            lockedTargetId = lockedTargetId,
+            lockedTargetLabel = lockedTargetLabel,
+            lockedTargetHpRatio = lockedTargetHpRatio,
+            lockedTargetDistM = lockedTargetDistM,
+            lockedLeadPos = lockedLeadPos,
+            nextGateIndex = nextGateIdx
         )
     }
 }

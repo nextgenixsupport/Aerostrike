@@ -43,6 +43,8 @@ import com.aerostrike.sim.ui.screens.MainMenuScreen
 import com.aerostrike.sim.ui.screens.PauseOverlay
 import com.aerostrike.sim.ui.screens.SandboxDrawer
 import com.aerostrike.sim.ui.screens.SettingsScreen
+import androidx.activity.compose.BackHandler
+import com.aerostrike.sim.core.settings.PlatformCategory
 import com.aerostrike.sim.ui.theme.AerostrikeTheme
 import kotlinx.coroutines.delay
 
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
             var showSandbox by remember { mutableStateOf(false) }
             var debrief by remember { mutableStateOf<DebriefResult?>(null) }
             var starVersion by remember { mutableStateOf(0) }
+            var sortieId by remember { mutableStateOf(0) }
 
             // Poll immutable snapshot (~30 Hz) and drain hardware vibration waveforms
             LaunchedEffect(Unit) {
@@ -125,7 +128,16 @@ class MainActivity : ComponentActivity() {
                 debrief = null
                 paused = false
                 showSandbox = false
-                engine.loadMission(spec, selectedAirframe, hangarMode = false)
+                sortieId++
+                // If an incompatible surface vehicle was somehow selected for an air gate drill, use quad safely
+                val effectiveAirframe = if (
+                    spec.requiresAirPlatform &&
+                    (selectedAirframe.category == PlatformCategory.NAVAL_USV || selectedAirframe.category == PlatformCategory.LAND_UGV)
+                ) {
+                    selectedAirframe = AirframeType.RECON_QUAD
+                    AirframeType.RECON_QUAD
+                } else selectedAirframe
+                engine.loadMission(spec, effectiveAirframe, hangarMode = false)
                 if (settings.inputScheme != InputScheme.VIRTUAL_STICKS) gyro.start()
                 screen = AppScreen.FLIGHT
             }
@@ -142,6 +154,28 @@ class MainActivity : ComponentActivity() {
                     hangarMode = true
                 )
                 screen = AppScreen.MENU
+            }
+
+            BackHandler(enabled = screen != AppScreen.MENU) {
+                when (screen) {
+                    AppScreen.MISSIONS_BRIEFING, AppScreen.TRAINING_BRIEFING -> {
+                        audio.playUiClick()
+                        screen = AppScreen.MENU
+                    }
+                    AppScreen.SETTINGS -> {
+                        audio.playUiClick()
+                        screen = prevScreenBeforeSettings
+                    }
+                    AppScreen.FLIGHT -> {
+                        when {
+                            showSandbox -> { audio.playUiClick(); showSandbox = false }
+                            debrief != null -> returnToMenu()
+                            paused -> { audio.playUiClick(); paused = false; engine.paused = false }
+                            else -> { audio.playUiClick(); paused = true; engine.paused = true }
+                        }
+                    }
+                    AppScreen.MENU -> {}
+                }
             }
 
             val allSpecs = remember { MissionCatalog.trainingDrills + MissionCatalog.missions }
@@ -175,6 +209,9 @@ class MainActivity : ComponentActivity() {
                                 onSelectBiome = {
                                     audio.playUiClick()
                                     selectedBiome = it
+                                    if (selectedAirframe.category == PlatformCategory.NAVAL_USV && it != BiomeType.COAST) {
+                                        selectedAirframe = AirframeType.RECON_QUAD
+                                    }
                                     engine.loadMission(MissionCatalog.openWorldSpec(it, selectedWeather, selectedTime), selectedAirframe, hangarMode = true)
                                 },
                                 onSelectAirframe = {
@@ -184,6 +221,18 @@ class MainActivity : ComponentActivity() {
                                         selectedBiome = BiomeType.COAST
                                     }
                                     engine.loadMission(MissionCatalog.openWorldSpec(selectedBiome, selectedWeather, selectedTime), it, hangarMode = true)
+                                },
+                                onCycleWeather = {
+                                    audio.playUiClick()
+                                    val all = WeatherType.entries
+                                    selectedWeather = all[(selectedWeather.ordinal + 1) % all.size]
+                                    engine.weather = selectedWeather
+                                },
+                                onCycleTime = {
+                                    audio.playUiClick()
+                                    val all = TimeOfDayPreset.entries
+                                    selectedTime = all[(selectedTime.ordinal + 1) % all.size]
+                                    engine.timeHour = selectedTime.hour
                                 },
                                 onOpenMissions = {
                                     audio.playUiClick()
@@ -264,6 +313,7 @@ class MainActivity : ComponentActivity() {
                             val snap = hudSnap
                             if (snap != null) {
                                 CockpitHud(
+                                    sortieId = sortieId,
                                     snap = snap,
                                     settings = settings,
                                     vpMatrix = renderer.lastVpMatrix,
@@ -290,20 +340,40 @@ class MainActivity : ComponentActivity() {
                             if (showSandbox && !paused) {
                                 SandboxDrawer(
                                     currentBiome = engine.world.biome,
+                                    currentAirframe = selectedAirframe,
                                     currentWeather = engine.weather,
                                     timeHour = engine.timeHour,
                                     godMode = engine.godMode,
                                     infAmmo = engine.infiniteAmmoOverride,
+                                    enemiesAlive = hudSnap?.units?.count { it.faction == com.aerostrike.sim.core.combat.Faction.ENEMY } ?: 0,
                                     onSelectBiome = {
+                                        audio.playUiClick()
                                         selectedBiome = it
-                                        engine.loadMission(MissionCatalog.openWorldSpec(it, engine.weather, selectedTime), selectedAirframe, hangarMode = false)
+                                        if (selectedAirframe.category == PlatformCategory.NAVAL_USV && it != BiomeType.COAST) {
+                                            selectedAirframe = AirframeType.RECON_QUAD
+                                        }
+                                        sortieId++
+                                        engine.loadMission(
+                                            MissionCatalog.openWorldSpec(it, engine.weather, selectedTime),
+                                            selectedAirframe,
+                                            hangarMode = false,
+                                            preserveSandboxFlags = true
+                                        )
+                                    },
+                                    onSelectAirframe = { af ->
+                                        audio.playUiClick()
+                                        selectedAirframe = af
+                                        if (af.category == PlatformCategory.NAVAL_USV) selectedBiome = BiomeType.COAST
+                                        sortieId++
+                                        engine.switchAirframeInPlace(af)
                                     },
                                     onSelectWeather = { engine.weather = it; selectedWeather = it },
                                     onChangeTime = { engine.timeHour = it },
                                     onToggleGod = { engine.godMode = it },
                                     onToggleInfAmmo = { engine.infiniteAmmoOverride = it },
+                                    onRespawnEnemies = { audio.playUiClick(); engine.respawnOpenWorldEnemies() },
                                     onRepairRearm = { audio.playUiClick(); engine.repairAndRearm() },
-                                    onRespawnPad = { audio.playUiClick(); engine.respawnAtPad() },
+                                    onRespawnPad = { audio.playUiClick(); sortieId++; engine.respawnAtPad() },
                                     onClose = { showSandbox = false }
                                 )
                             }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Explore
@@ -48,6 +49,7 @@ import com.aerostrike.sim.core.modes.MissionSpec
 import com.aerostrike.sim.core.modes.PlayModeCategory
 import com.aerostrike.sim.core.settings.AirframeType
 import com.aerostrike.sim.core.settings.BiomeType
+import com.aerostrike.sim.core.settings.PlatformCategory
 import com.aerostrike.sim.core.settings.TimeOfDayPreset
 import com.aerostrike.sim.core.settings.WeatherType
 import com.aerostrike.sim.ui.theme.AeroPalette
@@ -69,6 +71,8 @@ fun MainMenuScreen(
     maxStars: Int,
     onSelectBiome: (BiomeType) -> Unit,
     onSelectAirframe: (AirframeType) -> Unit,
+    onCycleWeather: () -> Unit,
+    onCycleTime: () -> Unit,
     onOpenMissions: () -> Unit,
     onOpenTraining: () -> Unit,
     onLaunchOpenWorld: () -> Unit,
@@ -89,14 +93,14 @@ fun MainMenuScreen(
                 )
             )
             .displayCutoutPadding()
-            .padding(24.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         // Bottom-left Brand Identity + Live Hangar Readout Chips
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .width(340.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -171,28 +175,47 @@ fun MainMenuScreen(
             }
         }
 
-        // Top-left live environment badge
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .clip(RoundedCornerShape(4.dp))
-                .background(AeroPalette.Surface1.copy(alpha = 0.78f))
-                .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(4.dp))
-                .padding(horizontal = 10.dp, vertical = 5.dp)
+        // Top-left interactive environment chips (Biome + Weather + Time)
+        Row(
+            modifier = Modifier.align(Alignment.TopStart),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "${selectedBiome.label.uppercase()}  ·  ${selectedWeather.code}  ·  ${selectedTime.label.uppercase()}",
-                style = AeroType.TelemetrySmall,
-                color = AeroPalette.OnSurfaceSecondary
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(AeroPalette.Surface1.copy(alpha = 0.82f))
+                    .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onCycleWeather)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "${selectedBiome.label.uppercase()} · WX: ${selectedWeather.code}",
+                    style = AeroType.TelemetrySmall,
+                    color = AeroPalette.CautionAmber
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(AeroPalette.Surface1.copy(alpha = 0.82f))
+                    .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onCycleTime)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "TOD: ${selectedTime.label.uppercase()}",
+                    style = AeroType.TelemetrySmall,
+                    color = AeroPalette.OnSurfaceSecondary
+                )
+            }
         }
 
         // Right Primary Rail (4 clear industry-standard entries)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .width(248.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .width(244.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             MenuRailButton(
                 title = "MISSIONS",
@@ -242,7 +265,7 @@ private fun MenuRailButton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(54.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(6.dp))
@@ -260,7 +283,8 @@ private fun MenuRailButton(
 }
 
 /**
- * Split-pane Mission / Training Briefing Screen with Loadout selector & star records.
+ * Split-pane Mission / Training Briefing Screen with Loadout selector, platform compatibility
+ * checks, scrollable briefing body, and ALWAYS-visible pinned LAUNCH SORTIE action!
  */
 @Composable
 fun BriefingScreen(
@@ -276,12 +300,17 @@ fun BriefingScreen(
     val itemsList = if (category == PlayModeCategory.TRAINING) MissionCatalog.trainingDrills else MissionCatalog.missions
     val hc = LocalHudColors.current
 
+    val isSurfaceSelected = selectedAirframe.category == PlatformCategory.NAVAL_USV ||
+        selectedAirframe.category == PlatformCategory.LAND_UGV
+    val incompatibleGate = selectedMission.requiresAirPlatform && isSurfaceSelected
+    val navalBiomeRedirect = selectedAirframe.category == PlatformCategory.NAVAL_USV && selectedMission.biome != BiomeType.COAST
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AeroPalette.Surface0.copy(alpha = 0.95f))
+            .background(AeroPalette.Surface0.copy(alpha = 0.96f))
             .displayCutoutPadding()
-            .padding(20.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         // Header bar
         Row(
@@ -291,7 +320,7 @@ fun BriefingScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(AeroPalette.Surface2)
                     .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
@@ -307,18 +336,20 @@ fun BriefingScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Left list
             LazyColumn(
                 modifier = Modifier
-                    .weight(0.45f)
+                    .weight(0.42f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(itemsList) { spec ->
                     val sel = spec.id == selectedMission.id
@@ -330,13 +361,13 @@ fun BriefingScreen(
                             .background(if (sel) AeroPalette.Surface3 else AeroPalette.Surface1)
                             .border(1.dp, if (sel) AeroPalette.PrimaryTeal else AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
                             .clickable { onSelectMission(spec) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "${spec.code}  ·  ${spec.biome.label.uppercase()}  ·  ${spec.weather.code}",
+                                "${spec.code} · ${spec.biome.code} · ${spec.weather.code}" + if (spec.requiresAirPlatform) " · AIR" else "",
                                 style = AeroType.TelemetrySmall,
                                 color = if (sel) hc.primary else AeroPalette.OnSurfaceMuted
                             )
@@ -348,7 +379,7 @@ fun BriefingScreen(
                                     Icons.Default.Star,
                                     contentDescription = null,
                                     tint = if (i < stars) AeroPalette.CautionAmber else AeroPalette.OutlineHairline,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -356,43 +387,107 @@ fun BriefingScreen(
                 }
             }
 
-            // Right Briefing Card
+            // Right Briefing Card (scrollable body + pinned LAUNCH SORTIE button!)
             Column(
                 modifier = Modifier
-                    .weight(0.55f)
+                    .weight(0.58f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(8.dp))
                     .background(AeroPalette.Surface1)
                     .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(8.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .padding(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         BriefingTag(selectedMission.code, hc.primary)
                         BriefingTag(selectedMission.biome.label.uppercase(), AeroPalette.OnSurfaceSecondary)
                         BriefingTag(selectedMission.weather.label.uppercase(), AeroPalette.CautionAmber)
                         BriefingTag(selectedMission.timeOfDay.label.uppercase(), AeroPalette.OnSurfaceSecondary)
+                        if (selectedMission.requiresAirPlatform) {
+                            BriefingTag("AIRCRAFT ONLY", hc.nominal)
+                        }
                     }
                     Text(selectedMission.title, style = AeroType.Headline, color = AeroPalette.OnSurfacePrimary)
                     Text(selectedMission.briefing, style = AeroType.Body, color = AeroPalette.OnSurfaceSecondary)
 
-                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(AeroPalette.Surface2)
                             .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
-                            .padding(12.dp)
+                            .padding(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("PRIMARY OBJECTIVE", style = AeroType.LabelCaps, color = hc.primary)
                             Text(selectedMission.objectiveText, style = AeroType.Title, color = AeroPalette.OnSurfacePrimary)
                             Text(
-                                "PAR TIME ${selectedMission.parTimeSec.toInt()}s  ·  GOLD SCORE ${selectedMission.goldScore}",
+                                "PAR ${selectedMission.parTimeSec.toInt()}s  ·  GOLD ${selectedMission.goldScore}",
                                 style = AeroType.TelemetrySmall,
                                 color = AeroPalette.OnSurfaceMuted
+                            )
+                        }
+                    }
+
+                    if (incompatibleGate) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AeroPalette.CriticalFill.copy(alpha = 0.25f))
+                                .border(1.dp, AeroPalette.CriticalRed, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Aerial gate drill requires a flying platform.",
+                                style = AeroType.TelemetrySmall,
+                                color = AeroPalette.CriticalRed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "USE QUAD",
+                                style = AeroType.LabelCaps.copy(fontWeight = FontWeight.Bold),
+                                color = AeroPalette.PrimaryTeal,
+                                modifier = Modifier
+                                    .clickable { onSelectAirframe(AirframeType.RECON_QUAD) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (navalBiomeRedirect) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AeroPalette.CautionAmber.copy(alpha = 0.14f))
+                                .border(1.dp, AeroPalette.CautionAmber, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "USV deploys on Coast water map automatically.",
+                                style = AeroType.TelemetrySmall,
+                                color = AeroPalette.CautionAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "USE QUAD",
+                                style = AeroType.LabelCaps.copy(fontWeight = FontWeight.Bold),
+                                color = AeroPalette.PrimaryTeal,
+                                modifier = Modifier
+                                    .clickable { onSelectAirframe(AirframeType.RECON_QUAD) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -400,33 +495,66 @@ fun BriefingScreen(
                     // Platform selector (all 5 classes)
                     Text("SELECT PLATFORM", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         for (af in AirframeType.entries) {
                             val sel = af == selectedAirframe
+                            val blocked = selectedMission.requiresAirPlatform &&
+                                (af.category == PlatformCategory.NAVAL_USV || af.category == PlatformCategory.LAND_UGV)
                             Column(
                                 modifier = Modifier
-                                    .width(126.dp)
+                                    .width(120.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(if (sel) AeroPalette.Surface3 else AeroPalette.Surface2)
-                                    .border(1.dp, if (sel) AeroPalette.PrimaryTeal else AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            sel && blocked -> AeroPalette.CriticalRed
+                                            sel -> AeroPalette.PrimaryTeal
+                                            else -> AeroPalette.OutlineHairline
+                                        },
+                                        RoundedCornerShape(6.dp)
+                                    )
                                     .clickable { onSelectAirframe(af) }
-                                    .padding(10.dp)
+                                    .padding(8.dp)
                             ) {
-                                Text(af.code, style = AeroType.LabelCaps, color = if (sel) hc.primary else AeroPalette.OnSurfaceMuted)
-                                Text(af.displayName, style = AeroType.Body.copy(fontWeight = FontWeight.Bold), color = if (sel) hc.primary else AeroPalette.OnSurfacePrimary)
-                                Text("${af.maxSpeedMs.toInt()} m/s · ${af.maxBombs}P", style = AeroType.TelemetrySmall, color = AeroPalette.OnSurfaceMuted)
+                                Text(
+                                    af.code + if (blocked) " (N/A)" else "",
+                                    style = AeroType.LabelCaps,
+                                    color = if (blocked) AeroPalette.OnSurfaceMuted else if (sel) hc.primary else AeroPalette.OnSurfaceMuted
+                                )
+                                Text(
+                                    af.displayName,
+                                    style = AeroType.Body.copy(fontWeight = FontWeight.Bold),
+                                    color = if (blocked) AeroPalette.OnSurfaceMuted else if (sel) hc.primary else AeroPalette.OnSurfacePrimary
+                                )
+                                Text(
+                                    "${af.maxSpeedMs.toInt()} m/s · ${af.maxBombs}P",
+                                    style = AeroType.TelemetrySmall,
+                                    color = AeroPalette.OnSurfaceMuted
+                                )
                             }
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Button(
-                    onClick = { onLaunch(selectedMission) },
+                    onClick = {
+                        if (incompatibleGate) {
+                            onSelectAirframe(AirframeType.RECON_QUAD)
+                            onLaunch(selectedMission)
+                        } else {
+                            onLaunch(selectedMission)
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(46.dp),
                     shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AeroPalette.PrimaryTeal,
@@ -435,7 +563,10 @@ fun BriefingScreen(
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("LAUNCH SORTIE", style = AeroType.Title.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        if (incompatibleGate) "LAUNCH WITH RQ-7 QUAD" else "LAUNCH SORTIE",
+                        style = AeroType.Title.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
         }

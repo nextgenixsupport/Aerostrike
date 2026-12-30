@@ -86,9 +86,9 @@ class BallisticsSystem(
     fun updateTimers(dt: Float) {
         if (fireCooldown > 0f) fireCooldown -= dt
         if (bombCooldown > 0f) bombCooldown -= dt
-        val coolRate = if (gunOverheated) 0.28f else 0.34f
+        val coolRate = if (gunOverheated) 0.44f else 0.40f
         gunHeat = (gunHeat - coolRate * dt).coerceAtLeast(0f)
-        if (gunOverheated && gunHeat <= 0.22f) {
+        if (gunOverheated && gunHeat <= 0.18f) {
             gunOverheated = false
         }
     }
@@ -100,13 +100,13 @@ class BallisticsSystem(
         p.faction = Faction.PLAYER
         p.pos = pos
         p.prevPos = pos
-        p.vel = dir.normalized() * 265f + droneVel * 0.45f
+        p.vel = dir.normalized() * 310f + droneVel * 0.45f
         p.life = 2.6f
-        p.damage = 24f
+        p.damage = 30f
         p.ownerId = -1
 
-        fireCooldown = 0.085f
-        gunHeat = (gunHeat + 0.065f).coerceAtMost(1f)
+        fireCooldown = 0.075f
+        gunHeat = (gunHeat + 0.036f).coerceAtMost(1f)
         if (gunHeat >= 1f) gunOverheated = true
         return true
     }
@@ -145,7 +145,7 @@ class BallisticsSystem(
         b.life = 14f
         b.isSubmunition = false
         b.splitDone = false
-        bombCooldown = 0.45f
+        bombCooldown = 0.42f
         return true
     }
 
@@ -159,7 +159,7 @@ class BallisticsSystem(
         b.life = 14f
         b.isSubmunition = false
         b.splitDone = false
-        bombCooldown = 0.65f
+        bombCooldown = 0.60f
         return true
     }
 
@@ -173,13 +173,14 @@ class BallisticsSystem(
         wind: Vec3,
         type: BombType,
         world: BiomeWorld,
-        timeSec: Float
+        timeSec: Float,
+        isMortar: Boolean = false
     ): CcipSolution {
         var x = dropPos.x
-        var y = dropPos.y - 0.6f
+        var y = dropPos.y + if (isMortar) 1.8f else -0.6f
         var z = dropPos.z
         var vx = droneVel.x
-        var vy = droneVel.y - 2.2f
+        var vy = droneVel.y + if (isMortar) 0f else -2.2f
         var vz = droneVel.z
 
         val step = 0.08f
@@ -189,7 +190,8 @@ class BallisticsSystem(
         var hitPos = Vec3(x, y, z)
         var isWater = false
 
-        for (i in 0 until 125) { // up to 10 sec fall prediction
+        val maxSteps = if (isMortar) 165 else 135
+        for (i in 0 until maxSteps) { // up to 10.8-13.2 sec flight prediction
             val rvx1 = vx - wind.x; val rvy1 = vy - wind.y; val rvz1 = vz - wind.z
             val spd1 = kotlin.math.sqrt(rvx1 * rvx1 + rvy1 * rvy1 + rvz1 * rvz1)
             val ax1 = -kDrag * spd1 * rvx1
@@ -215,7 +217,6 @@ class BallisticsSystem(
             x = nx; y = ny; z = nz
             t += step
 
-            val p = Vec3(x, y, z)
             val groundY = world.surfaceHeightAt(x, z, timeSec)
             var roofHit = false
             var roofY = groundY
@@ -322,8 +323,8 @@ class BallisticsSystem(
             if (hitBox || b.pos.y <= surfY) {
                 val water = !hitBox && world.hasWater && world.heightAt(b.pos.x, b.pos.z) < world.waterLevel
                 val expPos = if (hitBox) b.pos else Vec3(b.pos.x, surfY, b.pos.z)
-                val radius = if (b.isSubmunition) 9.5f else b.type.blastRadiusM
-                val dmg = if (b.isSubmunition) 58f else b.type.damage
+                val radius = if (b.isSubmunition) 11f else b.type.blastRadiusM
+                val dmg = if (b.isSubmunition) 75f else b.type.damage
                 explosionsOut.add(
                     ExplosionEvent(
                         pos = expPos,
@@ -337,6 +338,36 @@ class BallisticsSystem(
                 b.active = false
             }
         }
+    }
+
+    /**
+     * Closest-point swept test from segment (a -> b) to a vertical capsule/cylinder centered
+     * at (cx, cy, cz) with half-height halfH and horizontal radius r.
+     */
+    fun segmentHitsTargetCylinder(
+        a: Vec3,
+        b: Vec3,
+        centerX: Float,
+        centerY: Float,
+        centerZ: Float,
+        halfH: Float,
+        radius: Float
+    ): Boolean {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val abz = b.z - a.z
+        val abLenSq = abx * abx + aby * aby + abz * abz
+        val t = if (abLenSq > 1e-6f) {
+            (((centerX - a.x) * abx + (centerY - a.y) * aby + (centerZ - a.z) * abz) / abLenSq).coerceIn(0f, 1f)
+        } else 0f
+        val px = a.x + abx * t
+        val py = a.y + aby * t
+        val pz = a.z + abz * t
+        val clampedY = py.coerceIn(centerY - halfH, centerY + halfH)
+        val dx = px - centerX
+        val dy = py - clampedY
+        val dz = pz - centerZ
+        return dx * dx + dy * dy + dz * dz <= radius * radius
     }
 
     private fun nextProjectile(): Projectile {

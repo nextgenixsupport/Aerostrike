@@ -120,7 +120,7 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            // Left Category Rail
+            // Left Category Rail (scrollable for compact landscape heights)
             Column(
                 modifier = Modifier
                     .width(196.dp)
@@ -128,6 +128,7 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(AeroPalette.Surface1)
                     .border(1.dp, AeroPalette.OutlineHairline, RoundedCornerShape(8.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -202,6 +203,9 @@ fun SettingsScreen(
                         }
                         ToggleRow("Auto-Hover Altitude Hold", "Holds altitude when throttle centered", settings.autoHoverAssist) {
                             onUpdateSettings(settings.copy(autoHoverAssist = it))
+                        }
+                        ToggleRow("Gimbal Aim Assist & Lead", "Tracks targets in forward cone & leads rounds", settings.aimAssistEnabled) {
+                            onUpdateSettings(settings.copy(aimAssistEnabled = it))
                         }
                         ToggleRow("Haptic Feedback", "Tactile pulses on ARM and impacts", settings.hapticFeedback) {
                             onUpdateSettings(settings.copy(hapticFeedback = it))

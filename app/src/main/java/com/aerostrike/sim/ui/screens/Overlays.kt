@@ -3,6 +3,7 @@ package com.aerostrike.sim.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aerostrike.sim.core.modes.DebriefResult
+import com.aerostrike.sim.core.settings.AirframeType
 import com.aerostrike.sim.core.settings.BiomeType
 import com.aerostrike.sim.core.settings.WeatherType
 import com.aerostrike.sim.ui.theme.AeroPalette
@@ -55,7 +57,8 @@ fun PauseOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AeroPalette.Surface0.copy(alpha = 0.78f)),
+            .background(AeroPalette.Surface0.copy(alpha = 0.78f))
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -64,13 +67,14 @@ fun PauseOverlay(
                 .clip(RoundedCornerShape(8.dp))
                 .background(AeroPalette.Surface1)
                 .border(1.dp, AeroPalette.OutlineStrong, RoundedCornerShape(8.dp))
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text("FLIGHT PAUSED", style = AeroType.Headline, color = AeroPalette.OnSurfacePrimary)
             Text(missionTitle, style = AeroType.LabelCaps, color = AeroPalette.PrimaryTeal)
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             OverlayButton("RESUME", primary = true, onClick = onResume)
             OverlayButton("RESTART SORTIE", primary = false, onClick = onRestart)
             OverlayButton("SETTINGS", primary = false, onClick = onOpenSettings)
@@ -80,21 +84,25 @@ fun PauseOverlay(
 }
 
 /**
- * Live in-flight Open World Sandbox drawer allowing instant Biome, Weather, Time-of-Day,
- * God-Mode, Infinite Ordnance, and Repair/Respawn tweaks without leaving the world.
+ * Live in-flight Open World Sandbox drawer allowing instant Biome, Platform, Weather,
+ * Time-of-Day, God-Mode, Infinite Ordnance, Enemy Wave Respawn, and Repair/Respawn tweaks.
  */
 @Composable
 fun SandboxDrawer(
     currentBiome: BiomeType,
+    currentAirframe: AirframeType,
     currentWeather: WeatherType,
     timeHour: Float,
     godMode: Boolean,
     infAmmo: Boolean,
+    enemiesAlive: Int,
     onSelectBiome: (BiomeType) -> Unit,
+    onSelectAirframe: (AirframeType) -> Unit,
     onSelectWeather: (WeatherType) -> Unit,
     onChangeTime: (Float) -> Unit,
     onToggleGod: (Boolean) -> Unit,
     onToggleInfAmmo: (Boolean) -> Unit,
+    onRespawnEnemies: () -> Unit,
     onRepairRearm: () -> Unit,
     onRespawnPad: () -> Unit,
     onClose: () -> Unit
@@ -108,13 +116,13 @@ fun SandboxDrawer(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .width(300.dp)
+                .width(316.dp)
                 .fillMaxHeight()
                 .background(AeroPalette.Surface1)
                 .border(1.dp, AeroPalette.OutlineHairline)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -139,6 +147,28 @@ fun SandboxDrawer(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(b.code, style = AeroType.TelemetrySmall, color = if (sel) AeroPalette.OnPrimaryDark else AeroPalette.OnSurfaceSecondary)
+                    }
+                }
+            }
+
+            Text("PLATFORM", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (af in AirframeType.entries) {
+                    val sel = af == currentAirframe
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (sel) AeroPalette.Surface3 else AeroPalette.Surface2)
+                            .border(1.dp, if (sel) hc.primary else AeroPalette.OutlineHairline, RoundedCornerShape(4.dp))
+                            .clickable { onSelectAirframe(af) }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(af.code, style = AeroType.TelemetrySmall, color = if (sel) hc.primary else AeroPalette.OnSurfaceSecondary)
                     }
                 }
             }
@@ -182,6 +212,18 @@ fun SandboxDrawer(
             MiniToggle("Invulnerable (God Mode)", godMode, onToggleGod)
             MiniToggle("Infinite Ammo & Bombs", infAmmo, onToggleInfAmmo)
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("HOSTILES ACTIVE: $enemiesAlive", style = AeroType.TelemetrySmall, color = AeroPalette.OnSurfaceSecondary)
+                Button(
+                    onClick = onRespawnEnemies,
+                    colors = ButtonDefaults.buttonColors(containerColor = AeroPalette.Surface3, contentColor = AeroPalette.CautionAmber)
+                ) { Text("SPAWN WAVE", style = AeroType.LabelCaps) }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onRepairRearm,
@@ -198,6 +240,10 @@ fun SandboxDrawer(
     }
 }
 
+/**
+ * Compact 2-column landscape-friendly Debrief screen so HANGAR & RETRY buttons never clip
+ * off 360dp-tall phones.
+ */
 @Composable
 fun DebriefOverlay(
     result: DebriefResult,
@@ -208,18 +254,20 @@ fun DebriefOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AeroPalette.Surface0.copy(alpha = 0.86f)),
+            .background(AeroPalette.Surface0.copy(alpha = 0.86f))
+            .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(420.dp)
+                .width(500.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(AeroPalette.Surface1)
                 .border(1.5.dp, if (result.victory) AeroPalette.NominalGreen else AeroPalette.CriticalRed, RoundedCornerShape(8.dp))
-                .padding(24.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = if (result.victory) "SORTIE COMPLETE" else "AIRFRAME LOST",
@@ -228,45 +276,49 @@ fun DebriefOverlay(
             )
             Text(result.title.uppercase(), style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceSecondary)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(3) { i ->
                     Icon(
                         Icons.Default.Star,
                         contentDescription = null,
                         tint = if (i < result.stars) AeroPalette.CautionAmber else AeroPalette.OutlineHairline,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
 
-            // Telemetry grid
-            Column(
+            // Compact 2-column telemetry grid
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(AeroPalette.Surface2)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                StatLine("SCORE", "${result.score}")
-                StatLine("FLIGHT TIME", String.format(java.util.Locale.US, "%.1f s", result.flightTimeSec))
-                StatLine("TARGETS DESTROYED", "${result.targetsDestroyed}")
-                StatLine("GATES CLEARED", "${result.gatesPassed}")
-                StatLine("GUN ACCURACY", "$accuracy% (${result.shotsHit}/${result.shotsFired})")
-                StatLine("BOMBS RELEASED", "${result.bombsDropped}")
-                StatLine("MAX AIRSPEED", String.format(java.util.Locale.US, "%.1f m/s", result.maxSpeedMs))
-                StatLine("DAMAGE TAKEN", "${result.damageTakenPct}%")
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    StatLine("SCORE", "${result.score}")
+                    StatLine("TIME", String.format(java.util.Locale.US, "%.1fs", result.flightTimeSec))
+                    StatLine("TARGETS", "${result.targetsDestroyed}")
+                    StatLine("GATES", "${result.gatesPassed}")
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    StatLine("ACCURACY", "$accuracy% (${result.shotsHit}/${result.shotsFired})")
+                    StatLine("ORDNANCE", "${result.bombsDropped}")
+                    StatLine("MAX SPD", String.format(java.util.Locale.US, "%.1f m/s", result.maxSpeedMs))
+                    StatLine("DAMAGE", "${result.damageTakenPct}%")
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onExitToMenu,
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(44.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AeroPalette.Surface3, contentColor = AeroPalette.OnSurfacePrimary)
                 ) { Text("HANGAR", style = AeroType.LabelCaps.copy(fontWeight = FontWeight.Bold)) }
                 Button(
                     onClick = onRetry,
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).height(44.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AeroPalette.PrimaryTeal, contentColor = AeroPalette.OnPrimaryDark)
                 ) { Text("RETRY", style = AeroType.LabelCaps.copy(fontWeight = FontWeight.Bold)) }
             }
@@ -289,7 +341,7 @@ private fun OverlayButton(label: String, primary: Boolean, danger: Boolean = fal
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .border(1.dp, if (primary || danger) bg else AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
@@ -320,6 +372,6 @@ private fun MiniToggle(label: String, checked: Boolean, onToggle: (Boolean) -> U
 private fun StatLine(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
-        Text(value, style = AeroType.Telemetry, color = AeroPalette.OnSurfacePrimary)
+        Text(value, style = AeroType.TelemetrySmall.copy(fontWeight = FontWeight.Bold), color = AeroPalette.OnSurfacePrimary)
     }
 }

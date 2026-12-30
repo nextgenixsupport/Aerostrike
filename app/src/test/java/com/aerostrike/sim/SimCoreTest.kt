@@ -262,4 +262,113 @@ class SimCoreTest {
         assertTrue("UGV should drive forward across dunes", physics.state.speedMs > 4f)
         assertTrue("UGV turret should slew independently", abs(physics.state.turretYawOffsetRad) > 0.3f)
     }
+
+    @Test
+    fun allTrainingGatesAreClearOfBuildingsAndTerrain() {
+        val engine = SimulationEngine()
+        for (spec in MissionCatalog.trainingDrills.filter { it.gateCount > 0 }) {
+            engine.loadMission(spec, AirframeType.RECON_QUAD, hangarMode = false)
+            val snap = engine.latestSnapshot!!
+            assertEquals("Gate count mismatch for ${spec.id}", spec.gateCount, snap.gates.size)
+            for (g in snap.gates) {
+                val floorY = engine.world.surfaceHeightAt(g.pos.x, g.pos.z, 0f)
+                assertTrue("Gate ${g.index} in ${spec.id} below terrain/water", g.pos.y > floorY + 4f)
+                for (b in engine.world.boxes) {
+                    assertFalse(
+                        "Gate ${g.index} in ${spec.id} (${g.pos}) overlaps box $b",
+                        g.pos.y < b.topY + 4f && b.contains(g.pos, 8f)
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun allMissionsAndTrainingDrillsSpawnValidObjectivesWithSafeClearance() {
+        val engine = SimulationEngine()
+        for (spec in MissionCatalog.trainingDrills + MissionCatalog.missions) {
+            engine.loadMission(spec, AirframeType.RECON_QUAD, hangarMode = false)
+            val snap = engine.latestSnapshot!!
+            assertTrue("Spec ${spec.id} must have objectives > 0", snap.objectivesTotal > 0)
+            for (u in snap.units.filter { it.faction == Faction.ENEMY }) {
+                assertFalse("NaN position for unit in ${spec.id}", u.pos.x.isNaN() || u.pos.y.isNaN() || u.pos.z.isNaN())
+                val dist = (u.pos - snap.dronePos).lengthXZ()
+                assertTrue("Enemy too close (${dist}m) on spawn in ${spec.id}", dist >= 100f)
+            }
+        }
+    }
+
+    @Test
+    fun gateDrillCompletesWithVictoryWhenFlownThroughGates() {
+        val engine = SimulationEngine()
+        val drill = MissionCatalog.trainingDrills.first { it.id == "trn_hover" }
+        engine.loadMission(drill, AirframeType.RECON_QUAD, hangarMode = false)
+        for (g in engine.latestSnapshot!!.gates) {
+            engine.physics.state.pos = g.pos
+            engine.update(1f / 60f)
+        }
+        val debrief = engine.completedDebrief
+        assertTrue("Expected victory debrief after clearing all gates", debrief != null && debrief.victory)
+        assertEquals(drill.gateCount, debrief!!.gatesPassed)
+    }
+
+    @Test
+    fun gimbalAimAssistLocksAndKillsEnemyEvenWhilePitchingForward() {
+        val engine = SimulationEngine(SimSettings(windEnabled = false, aimAssistEnabled = true))
+        val drill = MissionCatalog.trainingDrills.first { it.id == "trn_gunrange" }
+        engine.loadMission(drill, AirframeType.RECON_QUAD, hangarMode = false)
+        engine.ai.clear()
+        val target = engine.ai.spawn(NpcType.INTERCEPT_DRONE, Faction.ENEMY, engine.physics.state.pos + Vec3(8f, 4f, -95f), isObjective = true)
+        engine.toggleArm()
+        // Pitch forward aggressively like flying toward a target — gimbal still locks & kills!
+        engine.currentInput = PilotInput(throttle = 0.5f, pitch = -0.8f, fireGun = true)
+        repeat(180) { engine.update(1f / 60f) }
+        assertTrue("Gimbal aim-assist should hit and destroy forward-cone interceptor, remaining HP=${target.hp}", !target.alive)
+        assertTrue("Mission should complete with victory", engine.completedDebrief?.victory == true)
+    }
+
+    @Test
+    fun mortarCcipMatchesActualLaunchMortarImpact() {
+        val world = BiomeWorld(BiomeType.DESERT)
+        val ballistics = BallisticsSystem()
+        val pos = Vec3(0f, world.heightAt(0f, 240f) + 0.12f, 240f)
+        val launchVel = Vec3(0f, 34f, -68f)
+        val wind = Vec3(4.5f, 0f, -1.5f)
+        val ccip = ballistics.computeCcip(pos, launchVel, wind, BombType.HE_PRECISION, world, 0f, isMortar = true)
+        assertTrue("Mortar CCIP must be valid", ccip.valid)
+        ballistics.launchMortar(pos, launchVel, BombType.HE_PRECISION)
+        val exps = ArrayList<ExplosionEvent>()
+        val imps = ArrayList<ImpactEvent>()
+        repeat(120 * 14) {
+            ballistics.step(1f / 120f, world, wind, it / 120f, exps, imps)
+            if (exps.isNotEmpty()) return@repeat
+        }
+        assertTrue("Mortar shell should have impacted", exps.isNotEmpty())
+        val err = (exps[0].pos - ccip.impactPos).lengthXZ()
+        assertTrue("Mortar CCIP error should be < 2.5m, got $err m", err < 2.5f)
+    }
+
+    @Test
+    fun loadMissionResetsInputsAndOpenWorldRespawnPreservesSandboxFlags() {
+        val engine = SimulationEngine()
+        val ow = MissionCatalog.openWorldSpec(BiomeType.DESERT, WeatherType.CLEAR, com.aerostrike.sim.core.settings.TimeOfDayPreset.NOON)
+        engine.loadMission(ow, AirframeType.RECON_QUAD, hangarMode = false)
+        engine.currentInput = PilotInput(throttle = 0.9f, pitch = -1f, fireGun = true, dropBomb = true)
+        engine.godMode = true
+        engine.loadMission(ow, AirframeType.LAND_BADGER, hangarMode = false, preserveSandboxFlags = true)
+        assertFalse("loadMission must clear stuck fireGun input", engine.currentInput.fireGun)
+        assertFalse("loadMission must clear stuck dropBomb input", engine.currentInput.dropBomb)
+        assertTrue("preserveSandboxFlags should keep godMode active", engine.godMode)
+
+        engine.ai.clear()
+        engine.respawnOpenWorldEnemies()
+        assertTrue("Open World respawn should restore enemy units", engine.latestSnapshot!!.units.any { it.faction == Faction.ENEMY })
+    }
+
+    @Test
+    fun aimAssistSettingRoundTripsThroughJson() {
+        val s = SimSettings(aimAssistEnabled = false)
+        val decoded = SimSettings.fromJson(s.toJson())
+        assertFalse("aimAssistEnabled=false should survive JSON roundtrip", decoded.aimAssistEnabled)
+    }
 }

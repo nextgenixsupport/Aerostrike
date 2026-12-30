@@ -11,14 +11,22 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class NpcType(val label: String, val maxHp: Float, val scoreValue: Int, val radiusM: Float, val isHot: Boolean) {
-    AA_TURRET("AA TURRET", 90f, 350, 3.8f, true),
-    RADAR_SITE("RADAR", 110f, 400, 5.2f, true),
-    CONVOY_TRUCK("TRUCK", 65f, 250, 4.0f, true),
-    PATROL_BOAT("PATROL BOAT", 120f, 450, 6.2f, true),
-    INTERCEPT_DRONE("INTERCEPTOR", 48f, 300, 2.2f, true),
-    WINGMAN("WINGMAN", 120f, 0, 2.2f, true),
-    TARGET_BUOY("RANGE TGT", 35f, 150, 4.5f, true)
+enum class NpcType(
+    val label: String,
+    val maxHp: Float,
+    val scoreValue: Int,
+    val radiusM: Float,
+    val isHot: Boolean,
+    val hitCenterY: Float = 1.6f,
+    val hitHalfH: Float = 2.0f
+) {
+    AA_TURRET("AA TURRET", 75f, 350, 4.4f, true, hitCenterY = 2.2f, hitHalfH = 2.5f),
+    RADAR_SITE("RADAR", 95f, 400, 6.0f, true, hitCenterY = 3.2f, hitHalfH = 3.8f),
+    CONVOY_TRUCK("TRUCK", 60f, 250, 4.8f, true, hitCenterY = 1.6f, hitHalfH = 2.0f),
+    PATROL_BOAT("PATROL BOAT", 105f, 450, 7.6f, true, hitCenterY = 1.8f, hitHalfH = 2.4f),
+    INTERCEPT_DRONE("INTERCEPTOR", 42f, 300, 3.0f, true, hitCenterY = 0.2f, hitHalfH = 1.8f),
+    WINGMAN("WINGMAN", 140f, 0, 2.2f, true, hitCenterY = 0.2f, hitHalfH = 1.6f),
+    TARGET_BUOY("RANGE TGT", 30f, 150, 5.5f, true, hitCenterY = 1.6f, hitHalfH = 2.6f)
 }
 
 enum class AiState {
@@ -133,7 +141,7 @@ class AiSystem {
             val dist = toPlayer.length()
 
             when (u.type) {
-                NpcType.AA_TURRET -> updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression, 380f)
+                NpcType.AA_TURRET -> updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression, 320f)
                 NpcType.RADAR_SITE -> {
                     u.turretYawRad += dt * 1.4f
                     if (playerAlive && dist < 440f && world.hasLineOfSight(u.pos + Vec3(0f, 8f, 0f), playerPos, 12)) {
@@ -188,10 +196,10 @@ class AiSystem {
             return
         }
 
-        // Smooth turret azimuth toward lead point
-        val bulletSpeed = 195f
-        val leadTime = (dist / bulletSpeed).coerceIn(0f, 1.8f)
-        val leadPos = playerPos + playerVel * (leadTime * (0.45f + aggression * 0.45f))
+        // Smooth turret azimuth toward lead point (moderate lead so player can evade!)
+        val bulletSpeed = 180f
+        val leadTime = (dist / bulletSpeed).coerceIn(0f, 1.4f)
+        val leadPos = playerPos + playerVel * (leadTime * (0.28f + aggression * 0.36f))
         val leadDir = (leadPos - muzzleBase).normalized()
         u.turretYawRad = atan2(-leadDir.x, -leadDir.z)
         u.pitchRad = kotlin.math.asin(leadDir.y.coerceIn(-0.4f, 0.95f))
@@ -203,28 +211,28 @@ class AiSystem {
             }
             AiState.LOCKING -> {
                 u.lockTimer += dt * (0.7f + aggression * 0.6f)
-                if (u.lockTimer >= 1.55f) {
+                if (u.lockTimer >= 1.85f) {
                     u.state = AiState.ENGAGE
-                    u.stateTimer = 2.6f
-                    u.fireTimer = 0.05f
+                    u.stateTimer = 2.2f
+                    u.fireTimer = 0.10f
                 }
             }
             AiState.ENGAGE -> {
                 u.stateTimer -= dt
                 u.fireTimer -= dt
                 if (u.fireTimer <= 0f) {
-                    val spread = 0.048f * (1.25f - aggression * 0.5f)
+                    val spread = 0.088f * (1.30f - aggression * 0.45f)
                     val jDir = (leadDir + Vec3(
                         ((u.id * 17 + (u.stateTimer * 99).toInt()) % 11 - 5) * spread * 0.2f,
                         ((u.id * 13 + (u.stateTimer * 71).toInt()) % 11 - 5) * spread * 0.2f,
                         ((u.id * 23 + (u.stateTimer * 53).toInt()) % 11 - 5) * spread * 0.2f
                     )).normalized()
-                    ballistics.fireEnemyBullet(muzzleBase + jDir * 2.5f, jDir * bulletSpeed, 7.5f * (0.6f + aggression * 0.6f), u.id)
-                    u.fireTimer = 0.22f + (1f - aggression) * 0.14f
+                    ballistics.fireEnemyBullet(muzzleBase + jDir * 2.5f, jDir * bulletSpeed, 5.0f * (0.55f + aggression * 0.55f), u.id)
+                    u.fireTimer = 0.36f + (1f - aggression) * 0.22f
                 }
                 if (u.stateTimer <= 0f) {
                     u.state = AiState.LOCKING
-                    u.lockTimer = 0.45f
+                    u.lockTimer = 0.35f
                 }
             }
             else -> u.state = AiState.PATROL
@@ -249,7 +257,7 @@ class AiSystem {
             u.waypointIdx = (u.waypointIdx + 1) % r.points.size
         } else {
             val dir = d.normalized()
-            val spd = 11.5f
+            val spd = 10.2f
             u.vel = dir * spd
             val nx = u.pos.x + dir.x * spd * dt
             val nz = u.pos.z + dir.z * spd * dt
@@ -271,21 +279,20 @@ class AiSystem {
                 u.waypointIdx = (u.waypointIdx + 1) % r.points.size
             } else {
                 val dir = d.normalized()
-                val spd = 9.2f
+                val spd = 8.4f
                 u.vel = dir * spd
                 val nx = u.pos.x + dir.x * spd * dt
                 val nz = u.pos.z + dir.z * spd * dt
                 val waveY = world.waveHeightAt(nx, nz, timeSec)
                 u.pos = Vec3(nx, waveY + 0.9f, nz)
                 u.yawRad = atan2(-dir.x, -dir.z)
-                // Gentle pitch wave rocking
                 val aheadY = world.waveHeightAt(nx + dir.x * 4f, nz + dir.z * 4f, timeSec)
                 u.pitchRad = atan2(aheadY - waveY, 4f) * 0.6f
             }
         }
         // Deck gun defense against nearby player
         if (u.faction == Faction.ENEMY) {
-            updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression * 0.85f, 300f)
+            updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression * 0.70f, 260f)
         }
     }
 
@@ -297,35 +304,41 @@ class AiSystem {
         var desiredVel = Vec3.ZERO
         if (u.state == AiState.EVADE) {
             u.stateTimer -= dt
-            desiredVel = (u.evadeDir + Vec3(0f, 0.35f, 0f)).normalized() * 26f
+            desiredVel = (u.evadeDir + Vec3(0f, 0.35f, 0f)).normalized() * 20f
             if (u.stateTimer <= 0f) u.state = AiState.PATROL
-        } else if (playerAlive && dist < 480f) {
-            // Orbit-strafe pursuit steering
+        } else if (playerAlive && dist < 440f) {
+            // Readable orbit-strafe pursuit steering (keeps target in forward arcs longer)
             val dir = toPlayer.normalized()
             val tangent = Vec3(-dir.z, 0f, dir.x) * (if (u.id % 2 == 0) 1f else -1f)
-            val targetDist = 85f
+            val targetDist = 115f
             val radialWeight = ((dist - targetDist) / 70f).coerceIn(-1f, 1f)
-            val altAdjust = ((playerPos.y + 8f) - u.pos.y).coerceIn(-12f, 12f) * 0.5f
-            desiredVel = (dir * radialWeight + tangent * 0.85f + Vec3(0f, altAdjust * 0.08f, 0f)).normalized() *
-                (17f + aggression * 8f)
+            val altAdjust = ((playerPos.y + 4f) - u.pos.y).coerceIn(-12f, 12f) * 0.5f
+            desiredVel = (dir * radialWeight + tangent * 0.62f + Vec3(0f, altAdjust * 0.08f, 0f)).normalized() *
+                (13f + aggression * 6f)
 
-            if (dist < 220f && world.hasLineOfSight(u.pos, playerPos, 10)) {
+            if (dist < 210f && world.hasLineOfSight(u.pos, playerPos, 10)) {
                 u.state = AiState.ENGAGE
                 u.fireTimer -= dt
                 if (u.fireTimer <= 0f) {
-                    val bulletSpd = 175f
-                    val lead = playerPos + playerVel * (dist / bulletSpd * 0.6f)
-                    val shotDir = (lead - u.pos).normalized()
-                    ballistics.fireEnemyBullet(u.pos + shotDir * 2f, shotDir * bulletSpd, 5.5f, u.id)
-                    u.fireTimer = 0.55f + (1f - aggression) * 0.45f
+                    val bulletSpd = 160f
+                    val lead = playerPos + playerVel * (dist / bulletSpd * 0.38f)
+                    val baseDir = (lead - u.pos).normalized()
+                    val spread = 0.075f
+                    val shotDir = (baseDir + Vec3(
+                        ((u.id * 19 + (timeSec * 31).toInt()) % 11 - 5) * spread * 0.2f,
+                        ((u.id * 11 + (timeSec * 23).toInt()) % 11 - 5) * spread * 0.2f,
+                        ((u.id * 29 + (timeSec * 17).toInt()) % 11 - 5) * spread * 0.2f
+                    )).normalized()
+                    ballistics.fireEnemyBullet(u.pos + shotDir * 2f, shotDir * bulletSpd, 4.0f, u.id)
+                    u.fireTimer = 0.95f + (1f - aggression) * 0.65f
                 }
             } else {
                 u.state = AiState.ALERT
             }
         } else {
             // Patrol figure-8 around initial anchor
-            val a = timeSec * 0.35f + u.id * 1.9f
-            desiredVel = Vec3(cos(a) * 14f, sin(a * 1.4f) * 2.5f, sin(a) * 14f)
+            val a = timeSec * 0.28f + u.id * 1.9f
+            desiredVel = Vec3(cos(a) * 12f, sin(a * 1.4f) * 2.0f, sin(a) * 12f)
             u.state = AiState.PATROL
         }
 
@@ -346,7 +359,7 @@ class AiSystem {
             desiredVel = Vec3(desiredVel.x, max(desiredVel.y, 11f), desiredVel.z)
         }
 
-        u.vel = u.vel.lerp(desiredVel, (dt * 2.8f).coerceIn(0f, 1f))
+        u.vel = u.vel.lerp(desiredVel, (dt * 2.5f).coerceIn(0f, 1f))
         u.pos = u.pos + u.vel * dt
         val curFloor = world.supportHeightBelow(u.pos, timeSec) + 5f
         if (u.pos.y < curFloor) u.pos = Vec3(u.pos.x, curFloor, u.pos.z)
@@ -374,7 +387,7 @@ class AiSystem {
 
         // Opportunistic cover fire against nearest enemy
         var target: NpcUnit? = null
-        var bestD = 260f
+        var bestD = 300f
         for (j in units.indices) {
             val e = units[j]
             if (e.faction == Faction.ENEMY && e.alive) {
@@ -386,12 +399,13 @@ class AiSystem {
             }
         }
         if (target != null) {
-            val dir = (target.pos - u.pos).normalized()
+            val targetAim = target.pos + Vec3(0f, target.type.hitCenterY, 0f)
+            val dir = (targetAim - u.pos).normalized()
             u.yawRad = atan2(-dir.x, -dir.z)
             u.fireTimer -= dt
             if (u.fireTimer <= 0f) {
-                ballistics.fireFriendlyBullet(u.pos + dir * 2f, dir * 240f + u.vel * 0.2f, 12f, u.id)
-                u.fireTimer = 0.85f
+                ballistics.fireFriendlyBullet(u.pos + dir * 2f, dir * 265f + u.vel * 0.2f, 16f, u.id)
+                u.fireTimer = 0.65f
             }
         } else if (u.vel.lengthXZ() > 1f) {
             u.yawRad = atan2(-u.vel.x, -u.vel.z)

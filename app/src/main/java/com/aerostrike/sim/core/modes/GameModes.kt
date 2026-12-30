@@ -40,7 +40,14 @@ data class MissionSpec(
     val gateCount: Int = 0,
     val targetHoldSec: Float = 0f,
     val infiniteAmmo: Boolean = false
-)
+) {
+    val requiresAirPlatform: Boolean
+        get() = objectiveKind == ObjectiveKind.PASS_GATES
+    val supportsNaval: Boolean
+        get() = !requiresAirPlatform && biome == BiomeType.COAST
+    val supportsLand: Boolean
+        get() = !requiresAirPlatform && biome != BiomeType.COAST
+}
 
 data class FlightGate(
     val index: Int,
