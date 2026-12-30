@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- X-frame arms -->
+    <path
+        android:strokeColor="#EEF2F6"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M34,34 L74,74 M74,34 L34,74" />
+    <!-- Rotor rings -->
+    <path
+        android:strokeColor="#4CE0D2"
+        android:strokeWidth="2.5"
+        android:fillColor="#1A4CE0D2"
+        android:pathData="M34,34m-10,0a10,10 0 1,0 20,0a10,10 0 1,0 -20,0" />
+    <path
+        android:strokeColor="#4CE0D2"
+        android:strokeWidth="2.5"
+        android:fillColor="#1A4CE0D2"
+        android:pathData="M74,34m-10,0a10,10 0 1,0 20,0a10,10 0 1,0 -20,0" />
+    <path
+        android:strokeColor="#4CE0D2"
+        android:strokeWidth="2.5"
+        android:fillColor="#1A4CE0D2"
+        android:pathData="M34,74m-10,0a10,10 0 1,0 20,0a10,10 0 1,0 -20,0" />
+    <path
+        android:strokeColor="#4CE0D2"
+        android:strokeWidth="2.5"
+        android:fillColor="#1A4CE0D2"
+        android:pathData="M74,74m-10,0a10,10 0 1,0 20,0a10,10 0 1,0 -20,0" />
+    <!-- Central tactical fuselage chevron -->
+    <path
+        android:fillColor="#EEF2F6"
+        android:pathData="M54,40 L63,56 L54,66 L45,56 Z" />
+    <path
+        android:fillColor="#2BD9C5"
+        android:pathData="M54,46 L59,55 L54,60 L49,55 Z" />
+</vector>
