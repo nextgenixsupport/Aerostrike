@@ -149,6 +149,20 @@ class BallisticsSystem(
         return true
     }
 
+    fun launchMortar(pos: Vec3, launchVel: Vec3, type: BombType): Boolean {
+        if (bombCooldown > 0f) return false
+        val b = nextBomb()
+        b.active = true
+        b.type = type
+        b.pos = pos + Vec3(0f, 1.8f, 0f)
+        b.vel = launchVel
+        b.life = 14f
+        b.isSubmunition = false
+        b.splitDone = false
+        bombCooldown = 0.65f
+        return true
+    }
+
     /**
      * RK2-integrated CCIP impact prediction accounting for gravity, aerodynamic drag,
      * wind drift, terrain heightmap, and building roofs!

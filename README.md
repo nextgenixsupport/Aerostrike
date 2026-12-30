@@ -1,35 +1,30 @@
-# AEROSTRIKE — Tactical 3D Drone Simulator (Android)
+# AEROSTRIKE — Tactical Multi-Platform 3D Drone Simulator (Android)
 
-Native Android 3D quadrotor/hexacopter flight & combat simulator built with **Kotlin**, **OpenGL ES 3.0 (GLSL ES 3.00)**, **Jetpack Compose (Material 3)**, and a **zero-asset procedural `AudioTrack` sound engine**.
+Native Android 3D unmanned-platform simulator built with **Kotlin**, **OpenGL ES 3.0 (GLSL ES 3.00 PBR)**, **Jetpack Compose (Material 3)**, **multi-part `.obj` models**, **real PBR/normal-mapped textures** (including CC0 Poly Haven assets), **SoundPool 44.1 kHz WAV SFX + real-time `AudioTrack` synthesis**, and **Android `VibrationEffect` haptics**.
 
-## Direct APK Download
-- **Android 8.0+ (OpenGL ES 3.0, 15.2 MB signed debug APK):** [Download AEROSTRIKE-v1.0.0-debug.apk](https://github.com/nextgenixsupport/Aerostrike/raw/apk-download/AEROSTRIKE-v1.0.0-debug.apk)
+## Direct APK Download (`v2.0.0`)
+- **Android 8.0+ (OpenGL ES 3.0, ~18 MB signed debug APK):** [Download AEROSTRIKE-v2.0.0-debug.apk](https://github.com/nextgenixsupport/Aerostrike/raw/apk-download/AEROSTRIKE-v2.0.0-debug.apk)
 
-## Features
-- **4 Procedural Biomes**: Coast (Gerstner ocean waves, Fresnel reflections, lighthouse, archipelago), Desert (dunes, sandstone mesas, oasis, FOB), City (skyscrapers with emissive night window grids, urban canyon winds), Mountain (glacial valley, alpine peaks, snowline, pines).
-- **Dynamic Weather & Time-of-Day**: Clear, Overcast/Fog, Rain, Storm (lightning + delayed thunder), Sandstorm, Snow/Blizzard + Dawn / Noon / Golden Hour / Dusk / Night atmospheric Rayleigh/Mie solver.
-- **6-DOF Physics (`sim-core`)**: Fixed 120 Hz quaternion rigid body, cascaded PID (`Stabilize`, `Sport`, `Acro`), 4/6-rotor lag, Cheeseman-Bennett Ground Effect, Vortex Ring State, altitude air density, dynamic wind shear/ridge lift, battery voltage sag, and building AABB collision.
-- **Combat & CCIP Ballistics**: `SAFE/ARM` master safety gate, autocannon with heat/recoil/tracers, HE Precision / Cluster / Smoke Marker bombs, and RK2-integrated **Constantly Computed Impact Point (CCIP)** wind-compensated reticle.
-- **AI NPCs**: LOS-occluded AA Flak turrets (`PATROL → LOCKING → ENGAGE`), 3D steering intercept drones, convoy trucks, wave-buoyant patrol boats, rotating radar dishes, and friendly wingmen.
-- **Game Modes**: 6 Training Academy drills, 8 multi-biome Tactical Missions with persisted 1–3★ ratings & debrief telemetry, and a live Open World Sandbox with in-flight biome/weather/time/god-mode drawer.
-- **Procedural Audio & Optics**: Real-time harmonic rotor synthesis per motor RPM, wind/rain/sandstorm ambience, autocannon punch, falling bomb Doppler whistle, speed-of-sound delayed explosions, MIL-STD-1472H alert tones, plus **Chase / FPV / Bomb Cam** and **Daylight / FLIR White-Hot / FLIR Black-Hot / NVG** shader optics.
-- **Settings Management**: 6 categories (Flight & Controls, Graphics, HUD & Accessibility, Audio, Simulation, Data & Diagnostics) with JSON persistence, clipboard export/import, and confirmed factory resets.
+## What's New in `v2.0.0`
+- **5 Distinct Unmanned Platforms (Individual Physics, Models, VFX & Audio):**
+  - **Multirotor (`RQ-7 Kestrel` Quad / `MQ-12 Talon` Hex):** 6-DOF quaternion PID, Ground Effect, Vortex Ring State, rotor downwash rings
+  - **VTOL Tilt-Rotor (`XV-14 Osprey`):** Continuous nacelle transition (`0° → 88°`) blending vertical rotor thrust into wing-borne aerodynamic lift
+  - **Fixed-Wing Strike UCAV (`MQ-9X Reaper`):** Dynamic-pressure lift/drag polar, stall curve & warning, bank-to-turn coordination, contrails & jet exhaust
+  - **Naval Surface Drone (`MSV-4 Corsair` USV):** 4-point Gerstner wave buoyancy, keel lateral grip, hull rocking/heeling, Kelvin foam wake & bow spray
+  - **Land-Based Combat Drone (`UGV-8 Badger`):** 4-corner terrain heightmap suspension, skid steering, independent rotating cannon turret & mortar arc CCIP
+- **PBR Graphics, Reflections & Clouds:** 23 packed textures/normal maps/sprites (CC0 Poly Haven `concrete_wall_008` + bespoke desert sand, sandstone mesa, alpine rock, snow, turf, asphalt, glass skyscraper facade, riveted carbon armor, helipad), Schlick Fresnel sky/cloud reflections, dual-layer volumetric clouds with Mie silver lining, scrolling ocean capillary ripples, exponential valley height fog, and additive fire/smoke/shockwave RGBA sprites.
+- **Hybrid Audio & Haptics:** 10 studio-synthesized 44.1 kHz WAV SFX played via `SoundPool`, 5 per-platform `AudioTrack` propulsion synthesizers, and `VibrationEffect` tactile waveforms (gun ticks, cannon recoil, explosion rumble, ARM double-click, stall/VRS buffet).
+
+## Core Features
+- **4 Procedural Biomes:** Coast, Desert, City, Mountain
+- **Weather & Time-of-Day:** Clear, Overcast/Fog, Rain, Storm (lightning + thunder), Sandstorm, Snow/Blizzard + Dawn / Noon / Golden Hour / Dusk / Night
+- **Modes:** 6 Training Drills, 8 Tactical Missions (persisted 1–3★ ratings & debrief), and live Open World Sandbox drawer
+- **Optics & HUD:** Chase / FPV / Bomb Cam, EO Daylight / FLIR White-Hot / FLIR Black-Hot / NVG, MIL-STD-1472H dual-layer stroked HUD (4 themes, WCAG AA/AAA palette, `tnum` numerals)
+- **Settings:** 6 categories (Flight & Controls, Graphics, HUD & Accessibility, Audio, Simulation, Data & Diagnostics) with JSON export/import
 
 ## Build & Run
 ```bash
-# Run pure-Kotlin simulation core unit tests
-gradle :app:testDebugUnitTest
-
-# Build installable debug APK
-gradle :app:assembleDebug
-
-# Install to a connected Android device (Android 8.0+ / GLES 3.0)
+gradle :app:testDebugUnitTest :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
-*(Or open `/home/antigravity/Aerostrike` directly in Android Studio.)*
-
-## Architecture
-- `com.aerostrike.sim.core.*` — Pure Kotlin 120 Hz simulation core (zero Android dependencies, JVM unit-tested).
-- `com.aerostrike.sim.engine.gl.*` — Multi-pass GLES 3.0 renderer (shadow map FBO, sky/clouds, terrain, city buildings, Gerstner water, particles, post-process optics).
-- `com.aerostrike.sim.engine.audio.*` — Real-time `AudioTrack` PCM16 synthesizer.
-- `com.aerostrike.sim.ui.*` — WCAG AA/AAA & MIL-STD-1472H Compose Material 3 menus, settings console, and 60fps dual-layer stroked cockpit HUD.
+See [CREDITS.md](CREDITS.md) for asset attribution.

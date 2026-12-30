@@ -195,4 +195,71 @@ class SimCoreTest {
         assertTrue("Projectiles should fire once ARMED", engine.latestSnapshot!!.projectiles.isNotEmpty() || engine.ballistics.gunHeat > 0f)
         assertTrue("Bomb should drop once ARMED", engine.latestSnapshot!!.activeBombs.isNotEmpty())
     }
+
+    @Test
+    fun vtolTransitionsNacellesAndGeneratesWingLift() {
+        val world = BiomeWorld(BiomeType.CITY)
+        val physics = DronePhysics(AirframeType.VTOL_OSPREY)
+        val settings = SimSettings(windEnabled = false)
+        physics.reset(Vec3(0f, 50f, 0f))
+
+        // Accelerate forward -> airspeed builds -> nacelles tilt smoothly toward 88 deg
+        repeat(120 * 4) {
+            physics.step(1f / 120f, PilotInput(throttle = 0.5f, pitch = -0.9f), world, settings, it / 120f, WeatherType.CLEAR)
+        }
+        assertTrue("VTOL nacelles should tilt forward, got ${physics.state.nacelleTiltDeg}", physics.state.nacelleTiltDeg > 40f)
+        assertTrue("VTOL transition alpha should advance, got ${physics.state.transitionAlpha}", physics.state.transitionAlpha > 0.45f)
+        assertTrue("VTOL should gain significant forward speed, got ${physics.state.speedMs}", physics.state.speedMs > 14f)
+    }
+
+    @Test
+    fun fixedWingCruisesWithLiftAndWarnsOnLowAirspeedStall() {
+        val world = BiomeWorld(BiomeType.CITY)
+        val physics = DronePhysics(AirframeType.FIXED_REAPER)
+        val settings = SimSettings(windEnabled = false)
+        physics.reset(Vec3(0f, 80f, 0f))
+
+        // Air-launch cruise should remain non-stalling and travel forward (-Z)
+        repeat(120 * 2) {
+            physics.step(1f / 120f, PilotInput(throttle = 0.5f), world, settings, it / 120f, WeatherType.CLEAR)
+        }
+        assertFalse("Cruising fixed-wing should not stall at speed ${physics.state.speedMs}", physics.state.stalling)
+        assertTrue("Fixed-wing should travel forward along -Z", physics.state.pos.z < -40f)
+
+        // Force near-zero airspeed to confirm stall detector triggers
+        physics.state.vel = Vec3(0f, 0f, -8f)
+        physics.step(1f / 120f, PilotInput(throttle = 0.2f), world, settings, 3f, WeatherType.CLEAR)
+        assertTrue("Fixed-wing must report stall at 8 m/s", physics.state.stalling)
+    }
+
+    @Test
+    fun navalUsvFloatsOnGerstnerWavesAndSteers() {
+        val world = BiomeWorld(BiomeType.COAST)
+        val physics = DronePhysics(AirframeType.NAVAL_CORSAIR)
+        val settings = SimSettings(windEnabled = false)
+        physics.reset(Vec3(180f, 0.35f, 340f))
+
+        repeat(120 * 3) {
+            physics.step(1f / 120f, PilotInput(pitch = -0.8f, roll = 0.3f, yaw = 0.5f), world, settings, it / 120f, WeatherType.CLEAR)
+        }
+        assertTrue("USV should stay buoyant near sea surface, y=${physics.state.pos.y}", physics.state.pos.y in -2.0f..3.0f)
+        assertTrue("USV should accelerate across water, spd=${physics.state.speedMs}", physics.state.speedMs > 5f)
+        assertTrue("USV deck turret should rotate independently", abs(physics.state.turretYawOffsetRad) > 0.2f)
+    }
+
+    @Test
+    fun landUgvFollowsTerrainHeightAndPivotsTurret() {
+        val world = BiomeWorld(BiomeType.DESERT)
+        val physics = DronePhysics(AirframeType.LAND_BADGER)
+        val settings = SimSettings(windEnabled = false)
+        physics.reset(Vec3(0f, world.heightAt(0f, 240f) + 0.12f, 240f))
+
+        repeat(120 * 3) {
+            physics.step(1f / 120f, PilotInput(pitch = -0.85f, roll = -0.25f, yaw = -0.6f), world, settings, it / 120f, WeatherType.CLEAR)
+        }
+        val expectedGround = world.heightAt(physics.state.pos.x, physics.state.pos.z)
+        assertEquals("UGV should hug desert terrain", expectedGround + 0.12f, physics.state.pos.y, 1.2f)
+        assertTrue("UGV should drive forward across dunes", physics.state.speedMs > 4f)
+        assertTrue("UGV turret should slew independently", abs(physics.state.turretYawOffsetRad) > 0.3f)
+    }
 }

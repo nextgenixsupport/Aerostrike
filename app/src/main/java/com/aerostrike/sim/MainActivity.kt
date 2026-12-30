@@ -33,6 +33,7 @@ import com.aerostrike.sim.core.settings.TimeOfDayPreset
 import com.aerostrike.sim.core.settings.WeatherType
 import com.aerostrike.sim.engine.audio.ProceduralAudioEngine
 import com.aerostrike.sim.engine.gl.AerostrikeRenderer
+import com.aerostrike.sim.engine.haptics.HapticsEngine
 import com.aerostrike.sim.engine.input.GyroInputProvider
 import com.aerostrike.sim.engine.storage.SettingsStore
 import com.aerostrike.sim.ui.hud.CockpitHud
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var engine: SimulationEngine
     private lateinit var renderer: AerostrikeRenderer
     private lateinit var audio: ProceduralAudioEngine
+    private lateinit var haptics: HapticsEngine
     private lateinit var gyro: GyroInputProvider
     private var glView: GLSurfaceView? = null
 
@@ -70,8 +72,9 @@ class MainActivity : ComponentActivity() {
         store = SettingsStore(this)
         val initialSettings = store.loadSettings()
         engine = SimulationEngine(initialSettings)
-        renderer = AerostrikeRenderer(engine)
-        audio = ProceduralAudioEngine(engine)
+        renderer = AerostrikeRenderer(this, engine)
+        audio = ProceduralAudioEngine(this, engine)
+        haptics = HapticsEngine(this, engine)
         gyro = GyroInputProvider(this)
 
         setContent {
@@ -91,10 +94,11 @@ class MainActivity : ComponentActivity() {
             var debrief by remember { mutableStateOf<DebriefResult?>(null) }
             var starVersion by remember { mutableStateOf(0) }
 
-            // Poll immutable snapshot smoothly at ~30 Hz for Compose HUD (GL renders at 60+ FPS independently!)
+            // Poll immutable snapshot (~30 Hz) and drain hardware vibration waveforms
             LaunchedEffect(Unit) {
                 while (true) {
                     hudSnap = engine.latestSnapshot
+                    haptics.pollEvents()
                     val done = engine.completedDebrief
                     if (done != null && debrief == null && screen == AppScreen.FLIGHT) {
                         debrief = done
@@ -176,6 +180,9 @@ class MainActivity : ComponentActivity() {
                                 onSelectAirframe = {
                                     audio.playUiClick()
                                     selectedAirframe = it
+                                    if (it == AirframeType.NAVAL_CORSAIR && selectedBiome != BiomeType.COAST) {
+                                        selectedBiome = BiomeType.COAST
+                                    }
                                     engine.loadMission(MissionCatalog.openWorldSpec(selectedBiome, selectedWeather, selectedTime), it, hangarMode = true)
                                 },
                                 onOpenMissions = {

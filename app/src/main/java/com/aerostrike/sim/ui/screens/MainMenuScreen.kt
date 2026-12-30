@@ -3,7 +3,9 @@ package com.aerostrike.sim.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -144,8 +146,11 @@ fun MainMenuScreen(
                 }
             }
 
-            // Quick Airframe selector
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Quick Platform selector (Quad, Hex, VTOL, Fixed-Wing, Naval USV, Land UGV)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 for (af in AirframeType.entries) {
                     val sel = af == selectedAirframe
                     Box(
@@ -392,22 +397,26 @@ fun BriefingScreen(
                         }
                     }
 
-                    // Airframe selector
-                    Text("SELECT AIRFRAME", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Platform selector (all 5 classes)
+                    Text("SELECT PLATFORM", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         for (af in AirframeType.entries) {
                             val sel = af == selectedAirframe
                             Column(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(126.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(if (sel) AeroPalette.Surface3 else AeroPalette.Surface2)
                                     .border(1.dp, if (sel) AeroPalette.PrimaryTeal else AeroPalette.OutlineHairline, RoundedCornerShape(6.dp))
                                     .clickable { onSelectAirframe(af) }
                                     .padding(10.dp)
                             ) {
+                                Text(af.code, style = AeroType.LabelCaps, color = if (sel) hc.primary else AeroPalette.OnSurfaceMuted)
                                 Text(af.displayName, style = AeroType.Body.copy(fontWeight = FontWeight.Bold), color = if (sel) hc.primary else AeroPalette.OnSurfacePrimary)
-                                Text("${af.maxSpeedMs.toInt()} m/s · ${af.maxBombs}B", style = AeroType.TelemetrySmall, color = AeroPalette.OnSurfaceMuted)
+                                Text("${af.maxSpeedMs.toInt()} m/s · ${af.maxBombs}P", style = AeroType.TelemetrySmall, color = AeroPalette.OnSurfaceMuted)
                             }
                         }
                     }

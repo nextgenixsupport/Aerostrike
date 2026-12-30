@@ -20,9 +20,18 @@ enum class FlightMode(val label: String, val code: String, val summary: String) 
     ACRO("Acro / Rate", "ACRO", "Pure angular rate PID, no self-level")
 }
 
+enum class PlatformCategory(val label: String, val shortCode: String) {
+    MULTIROTOR("Multirotor", "MR"),
+    VTOL("VTOL Tilt-Rotor", "VTOL"),
+    FIXED_WING("Fixed-Wing", "FW"),
+    NAVAL_USV("Naval Drone", "USV"),
+    LAND_UGV("Land Drone", "UGV")
+}
+
 enum class AirframeType(
     val displayName: String,
     val code: String,
+    val category: PlatformCategory,
     val massKg: Float,
     val maxThrustN: Float,
     val maxSpeedMs: Float,
@@ -38,7 +47,8 @@ enum class AirframeType(
 ) {
     RECON_QUAD(
         displayName = "RQ-7 Kestrel",
-        code = "RECON",
+        code = "QUAD",
+        category = PlatformCategory.MULTIROTOR,
         massKg = 2.4f,
         maxThrustN = 56f,
         maxSpeedMs = 38f,
@@ -50,15 +60,16 @@ enum class AirframeType(
         maxHealth = 100f,
         batteryCapacitySec = 360f,
         baseRotorHz = 92f,
-        role = "Agile scout · Balanced ordnance"
+        role = "Quadrotor scout · Hover & agile strike"
     ),
     STRIKE_HEX(
         displayName = "MQ-12 Talon",
-        code = "STRIKE",
+        code = "HEXA",
+        category = PlatformCategory.MULTIROTOR,
         massKg = 4.2f,
-        maxThrustN = 88f,
+        maxThrustN = 96f,
         maxSpeedMs = 31f,
-        dragCoeff = 0.36f,
+        dragCoeff = 0.34f,
         armLengthM = 0.44f,
         rotorCount = 6,
         maxAmmo = 420,
@@ -66,23 +77,75 @@ enum class AirframeType(
         maxHealth = 150f,
         batteryCapacitySec = 420f,
         baseRotorHz = 68f,
-        role = "Heavy gunship · Twin bay payload"
+        role = "Heavy hexacopter · Twin bomb bay"
     ),
-    FPV_INTERCEPTOR(
-        displayName = "VX-3 Viper",
-        code = "INTERCEPT",
-        massKg = 1.6f,
-        maxThrustN = 48f,
-        maxSpeedMs = 52f,
-        dragCoeff = 0.17f,
-        armLengthM = 0.26f,
-        rotorCount = 4,
-        maxAmmo = 180,
-        maxBombs = 2,
-        maxHealth = 75f,
-        batteryCapacitySec = 260f,
-        baseRotorHz = 128f,
-        role = "High-speed pursuit · Low armor"
+    VTOL_OSPREY(
+        displayName = "XV-14 Osprey",
+        code = "VTOL",
+        category = PlatformCategory.VTOL,
+        massKg = 8.5f,
+        maxThrustN = 185f,
+        maxSpeedMs = 58f,
+        dragCoeff = 0.14f,
+        armLengthM = 0.65f,
+        rotorCount = 2,
+        maxAmmo = 320,
+        maxBombs = 6,
+        maxHealth = 140f,
+        batteryCapacitySec = 480f,
+        baseRotorHz = 56f,
+        role = "Tilt-rotor · Hover to wing-borne cruise"
+    ),
+    FIXED_REAPER(
+        displayName = "MQ-9X Reaper",
+        code = "WING",
+        category = PlatformCategory.FIXED_WING,
+        massKg = 14.0f,
+        maxThrustN = 115f,
+        maxSpeedMs = 82f,
+        dragCoeff = 0.06f,
+        armLengthM = 0.90f,
+        rotorCount = 1,
+        maxAmmo = 480,
+        maxBombs = 8,
+        maxHealth = 125f,
+        batteryCapacitySec = 600f,
+        baseRotorHz = 118f,
+        role = "Fixed-wing UCAV · High-speed lift & dive"
+    ),
+    NAVAL_CORSAIR(
+        displayName = "MSV-4 Corsair",
+        code = "USV",
+        category = PlatformCategory.NAVAL_USV,
+        massKg = 420f,
+        maxThrustN = 3200f,
+        maxSpeedMs = 26f,
+        dragCoeff = 2.8f,
+        armLengthM = 1.4f,
+        rotorCount = 2,
+        maxAmmo = 500,
+        maxBombs = 8,
+        maxHealth = 220f,
+        batteryCapacitySec = 720f,
+        baseRotorHz = 44f,
+        role = "Naval surface drone · Wave-buoyant hull"
+    ),
+    LAND_BADGER(
+        displayName = "UGV-8 Badger",
+        code = "UGV",
+        category = PlatformCategory.LAND_UGV,
+        massKg = 680f,
+        maxThrustN = 4800f,
+        maxSpeedMs = 20f,
+        dragCoeff = 3.5f,
+        armLengthM = 1.1f,
+        rotorCount = 0,
+        maxAmmo = 600,
+        maxBombs = 10,
+        maxHealth = 280f,
+        batteryCapacitySec = 800f,
+        baseRotorHz = 36f,
+        role = "Tracked ground drone · Turret & mortar"
     )
 }
 

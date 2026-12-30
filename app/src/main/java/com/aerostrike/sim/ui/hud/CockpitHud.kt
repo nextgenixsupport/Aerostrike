@@ -291,6 +291,16 @@ fun CockpitHud(
             })
             TelemetryCell("GUN", if (snap.ammo >= 999) "INF" else "${snap.ammo}", if (snap.gunOverheated) hc.hostile else hc.secondary)
             TelemetryCell(snap.bombType.code, if (snap.bombs >= 99) "INF" else "${snap.bombs}", hc.objective)
+            when (snap.airframe.category) {
+                com.aerostrike.sim.core.settings.PlatformCategory.VTOL ->
+                    TelemetryCell("TILT", "${snap.nacelleTiltDeg.roundToInt()}°", hc.primary)
+                com.aerostrike.sim.core.settings.PlatformCategory.FIXED_WING ->
+                    TelemetryCell("AOA", "${snap.aoaDeg.roundToInt()}°", if (snap.stalling) hc.hostile else hc.primary)
+                com.aerostrike.sim.core.settings.PlatformCategory.NAVAL_USV,
+                com.aerostrike.sim.core.settings.PlatformCategory.LAND_UGV ->
+                    TelemetryCell("TUR", "${((-snap.turretYawOffsetRad * 57.3f).roundToInt())}°", hc.primary)
+                else -> {}
+            }
             if (settings.hudDensity != HudDensity.MINIMAL) {
                 val wSpd = snap.windAtDrone.length()
                 TelemetryCell("WND", UnitFormatter.formatSpeed(wSpd, settings.unitSystem).trim(), if (wSpd > 11f) hc.caution else hc.secondary)
@@ -416,9 +426,11 @@ private fun WeaponActionCluster(
         }
 
         // Tactile Momentary Triggers (well separated >= 12dp)
+        val isSurface = snap.airframe.category == com.aerostrike.sim.core.settings.PlatformCategory.NAVAL_USV ||
+            snap.airframe.category == com.aerostrike.sim.core.settings.PlatformCategory.LAND_UGV
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HoldTriggerButton(
-                label = "DROP",
+                label = if (isSurface) "SHELL" else "DROP",
                 sub = if (snap.bombs >= 99) "∞" else "${snap.bombs}",
                 activeColor = hc.objective,
                 enabled = snap.weaponsArmed && (snap.bombs > 0),
