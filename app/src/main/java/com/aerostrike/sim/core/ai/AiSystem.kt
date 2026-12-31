@@ -23,6 +23,7 @@ enum class NpcType(
     AA_TURRET("AA TURRET", 75f, 350, 4.4f, true, hitCenterY = 2.2f, hitHalfH = 2.5f),
     RADAR_SITE("RADAR", 95f, 400, 6.0f, true, hitCenterY = 3.2f, hitHalfH = 3.8f),
     CONVOY_TRUCK("TRUCK", 60f, 250, 4.8f, true, hitCenterY = 1.6f, hitHalfH = 2.0f),
+    ENEMY_TANK("BATTLE TANK", 145f, 500, 5.4f, true, hitCenterY = 2.0f, hitHalfH = 2.6f),
     PATROL_BOAT("PATROL BOAT", 105f, 450, 7.6f, true, hitCenterY = 1.8f, hitHalfH = 2.4f),
     INTERCEPT_DRONE("INTERCEPTOR", 42f, 300, 3.0f, true, hitCenterY = 0.2f, hitHalfH = 1.8f),
     WINGMAN("WINGMAN", 140f, 0, 2.2f, true, hitCenterY = 0.2f, hitHalfH = 1.6f),
@@ -47,6 +48,8 @@ data class NpcUnit(
     var yawRad: Float = 0f,
     var pitchRad: Float = 0f,
     var turretYawRad: Float = 0f,
+    var wheelSpinRad: Float = 0f,
+    var gunRecoil: Float = 0f,
     var hp: Float = type.maxHp,
     var state: AiState = AiState.PATROL,
     var lockTimer: Float = 0f,
@@ -136,6 +139,7 @@ class AiSystem {
         for (i in units.indices) {
             val u = units[i]
             if (!u.alive) continue
+            if (u.gunRecoil > 0f) u.gunRecoil = (u.gunRecoil - dt * 4.5f).coerceAtLeast(0f)
 
             val toPlayer = playerPos - u.pos
             val dist = toPlayer.length()
@@ -150,7 +154,13 @@ class AiSystem {
                         u.state = AiState.PATROL
                     }
                 }
-                NpcType.CONVOY_TRUCK -> updateTruck(u, dt, world)
+                NpcType.CONVOY_TRUCK -> updateTruck(u, dt, world, 10.2f)
+                NpcType.ENEMY_TANK -> {
+                    updateTruck(u, dt, world, 6.6f)
+                    if (u.faction == Faction.ENEMY) {
+                        updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression * 0.85f, 340f)
+                    }
+                }
                 NpcType.PATROL_BOAT -> updateBoat(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression)
                 NpcType.INTERCEPT_DRONE -> updateInterceptor(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression)
                 NpcType.WINGMAN -> updateWingman(u, dt, timeSec, playerPos, world, ballistics)
@@ -228,6 +238,7 @@ class AiSystem {
                         ((u.id * 23 + (u.stateTimer * 53).toInt()) % 11 - 5) * spread * 0.2f
                     )).normalized()
                     ballistics.fireEnemyBullet(muzzleBase + jDir * 2.5f, jDir * bulletSpeed, 5.0f * (0.55f + aggression * 0.55f), u.id)
+                    u.gunRecoil = 1.0f
                     u.fireTimer = 0.36f + (1f - aggression) * 0.22f
                 }
                 if (u.stateTimer <= 0f) {
@@ -239,13 +250,15 @@ class AiSystem {
         }
     }
 
-    private fun updateTruck(u: NpcUnit, dt: Float, world: BiomeWorld) {
-        if (u.state == AiState.EVADE) {
+    private fun updateTruck(u: NpcUnit, dt: Float, world: BiomeWorld, baseSpeed: Float = 10.2f) {
+        if (u.state == AiState.EVADE && u.type != NpcType.ENEMY_TANK) {
             u.stateTimer -= dt
-            val next = u.pos + u.evadeDir * (14f * dt)
+            val spd = baseSpeed * 1.35f
+            val next = u.pos + u.evadeDir * (spd * dt)
             val gy = world.heightAt(next.x, next.z)
             u.pos = Vec3(next.x, gy + 1.2f, next.z)
             u.yawRad = atan2(-u.evadeDir.x, -u.evadeDir.z)
+            u.wheelSpinRad = (u.wheelSpinRad + spd * dt / 0.52f) % 628.3185f
             if (u.stateTimer <= 0f) u.state = AiState.PATROL
             return
         }
@@ -257,12 +270,12 @@ class AiSystem {
             u.waypointIdx = (u.waypointIdx + 1) % r.points.size
         } else {
             val dir = d.normalized()
-            val spd = 10.2f
-            u.vel = dir * spd
-            val nx = u.pos.x + dir.x * spd * dt
-            val nz = u.pos.z + dir.z * spd * dt
+            u.vel = dir * baseSpeed
+            val nx = u.pos.x + dir.x * baseSpeed * dt
+            val nz = u.pos.z + dir.z * baseSpeed * dt
             u.pos = Vec3(nx, world.heightAt(nx, nz) + 1.2f, nz)
             u.yawRad = atan2(-dir.x, -dir.z)
+            u.wheelSpinRad = (u.wheelSpinRad + baseSpeed * dt / 0.52f) % 628.3185f
         }
     }
 

@@ -72,7 +72,9 @@ data class UnitSnapshot(
     val hpRatio: Float,
     val isLocking: Boolean,
     val isEngaging: Boolean,
-    val isObjective: Boolean
+    val isObjective: Boolean,
+    val wheelSpinRad: Float = 0f,
+    val gunRecoil: Float = 0f
 )
 
 data class ProjectileSnapshot(val pos: Vec3, val prevPos: Vec3, val isEnemy: Boolean)
@@ -134,6 +136,13 @@ data class RenderSnapshot(
     val stalling: Boolean,
     val engineSpool: Float,
     val turretYawOffsetRad: Float,
+    val steeringAngle: Float,
+    val wheelSpinRad: Float,
+    val rotorSpinRad: Float,
+    val braking: Boolean,
+    val gunRecoil: Float,
+    val gunPitchRad: Float,
+    val muzzleFlash: Float,
     val onSurface: Boolean,
     // Gimbal lock & objective guidance telemetry
     val lockedTargetId: Int,
@@ -440,6 +449,17 @@ class SimulationEngine(
             val u = ai.spawn(NpcType.CONVOY_TRUCK, Faction.ENEMY, start + Vec3(0f, 1.2f, 0f), route = route, isObjective = true)
             u.waypointIdx = startIdx
         }
+        val nTanks = (spec.enemyTanks * densityScale).toInt().let { if (spec.enemyTanks > 0) max(1, it) else 0 }
+        for (i in 0 until nTanks) {
+            val route = world.roadRoutes.getOrNull((i + 1) % max(1, world.roadRoutes.size))
+            val farPts = route?.points?.filter { (it - playerSpawn).lengthXZ() >= minSpawnClearance + 30f }
+            val start = farPts?.getOrNull((i + 1) % max(1, farPts.size))
+                ?: route?.points?.lastOrNull()
+                ?: Vec3(120f + i * 85f, world.heightAt(120f + i * 85f, -150f), -150f)
+            val startIdx = route?.points?.indexOf(start)?.coerceAtLeast(0) ?: 0
+            val u = ai.spawn(NpcType.ENEMY_TANK, Faction.ENEMY, start + Vec3(0f, 1.2f, 0f), route = route, isObjective = true)
+            u.waypointIdx = startIdx
+        }
         val nBoats = (spec.enemyBoats * densityScale).toInt().let { if (spec.enemyBoats > 0) max(1, it) else 0 }
         for (i in 0 until nBoats) {
             val route = world.seaRoutes.getOrNull(i % max(1, world.seaRoutes.size))
@@ -573,11 +593,15 @@ class SimulationEngine(
         lastAtmosphere = AtmosphereSolver.compute(timeHour, world.biome, weather, lightningFlash)
 
         if (hangarPreview) {
+            physics.state.rotorSpinRad = (physics.state.rotorSpinRad + frameDt * 32f) % 628.3185f
             for (i in 0..3) physics.state.rotorRpmNorm[i] = 0.48f + 0.04f * sin(simTimeSec * 3f + i)
             if (physics.airframe.category == PlatformCategory.VTOL) {
-                physics.state.nacelleTiltDeg = 22f + sin(simTimeSec * 0.7f) * 20f
+                physics.state.nacelleTiltDeg = 44f + sin(simTimeSec * 0.85f) * 44f
             } else if (physics.airframe.category == PlatformCategory.LAND_UGV) {
-                physics.state.turretYawOffsetRad = sin(simTimeSec * 0.6f) * 0.55f
+                physics.state.turretYawOffsetRad = sin(simTimeSec * 0.65f) * 0.65f
+                physics.state.steeringAngle = sin(simTimeSec * 0.9f) * 0.55f
+                physics.state.wheelSpinRad = 0f
+                physics.state.gunPitchRad = sin(simTimeSec * 0.5f) * 0.12f
             } else if (physics.airframe.category == PlatformCategory.NAVAL_USV) {
                 val wy = world.waveHeightAt(physics.state.pos.x, physics.state.pos.z, simTimeSec)
                 physics.state.pos = Vec3(physics.state.pos.x, wy + 0.35f, physics.state.pos.z)
@@ -679,6 +703,7 @@ class SimulationEngine(
             Quat.fromAxisAngle(Vec3.UP, yawOnly)
         }
         val gunAimDir = updateGimbalLock(isSurfacePlatform, yawOnly)
+        physics.state.gunPitchRad = kotlin.math.asin(gunAimDir.y.coerceIn(-0.22f, 0.55f))
 
         val inf = infiniteAmmoOverride || activeSpec.infiniteAmmo
         if (weaponsArmed && !physics.state.crashed) {
@@ -688,6 +713,8 @@ class SimulationEngine(
                 if (ballistics.fireAutocannon(muzzlePos, gunAimDir, physics.state.vel)) {
                     if (!inf) ammo = max(0, ammo - 1)
                     shotsFired++
+                    physics.state.gunRecoil = (physics.state.gunRecoil + 0.45f).coerceAtMost(1f)
+                    physics.state.muzzleFlash = 1.0f
                     physics.applyRecoil(gunAimDir * -0.35f)
                     screenShake = (screenShake + 0.045f).coerceAtMost(1f)
                     audioEvents.add(AudioEvent.GunFire)
@@ -705,6 +732,11 @@ class SimulationEngine(
                     if (!inf) bombs = max(0, bombs - 1)
                     bombsDropped++
                     dropLatch = true
+                    if (isSurfacePlatform) {
+                        physics.state.gunRecoil = 1.0f
+                        physics.state.muzzleFlash = 1.0f
+                        physics.applyRecoil(aimRot.rotate(Vec3(0f, 0f, 1f)) * 220f)
+                    }
                     audioEvents.add(if (isSurfacePlatform) AudioEvent.CannonBlast else AudioEvent.BombDrop)
                     hapticEvents.add(if (isSurfacePlatform) HapticEvent.CannonKick else HapticEvent.BombRelease)
                 }
@@ -893,7 +925,7 @@ class SimulationEngine(
         val unitSnaps = ArrayList<UnitSnapshot>(ai.units.size)
         for (u in ai.units) {
             if (!u.alive) continue
-            unitSnaps.add(UnitSnapshot(u.id, u.type, u.faction, u.pos, u.yawRad, u.pitchRad, u.turretYawRad, (u.hp / u.type.maxHp).coerceIn(0f, 1f), u.state == com.aerostrike.sim.core.ai.AiState.LOCKING, u.state == com.aerostrike.sim.core.ai.AiState.ENGAGE, u.isObjectiveTarget))
+            unitSnaps.add(UnitSnapshot(u.id, u.type, u.faction, u.pos, u.yawRad, u.pitchRad, u.turretYawRad, (u.hp / u.type.maxHp).coerceIn(0f, 1f), u.state == com.aerostrike.sim.core.ai.AiState.LOCKING, u.state == com.aerostrike.sim.core.ai.AiState.ENGAGE, u.isObjectiveTarget, u.wheelSpinRad, u.gunRecoil))
         }
         val projSnaps = ArrayList<ProjectileSnapshot>()
         for (p in ballistics.projectiles) if (p.active) projSnaps.add(ProjectileSnapshot(p.pos, p.prevPos, p.faction == Faction.ENEMY))
@@ -955,6 +987,13 @@ class SimulationEngine(
             stalling = st.stalling,
             engineSpool = st.engineSpool,
             turretYawOffsetRad = st.turretYawOffsetRad,
+            steeringAngle = st.steeringAngle,
+            wheelSpinRad = st.wheelSpinRad,
+            rotorSpinRad = st.rotorSpinRad,
+            braking = st.braking,
+            gunRecoil = st.gunRecoil,
+            gunPitchRad = st.gunPitchRad,
+            muzzleFlash = st.muzzleFlash,
             onSurface = st.onSurface,
             lockedTargetId = lockedTargetId,
             lockedTargetLabel = lockedTargetLabel,

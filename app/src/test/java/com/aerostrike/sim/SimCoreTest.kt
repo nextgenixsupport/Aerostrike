@@ -371,4 +371,50 @@ class SimCoreTest {
         val decoded = SimSettings.fromJson(s.toJson())
         assertFalse("aimAssistEnabled=false should survive JSON roundtrip", decoded.aimAssistEnabled)
     }
+
+    @Test
+    fun allFiveLandVehiclesDriveSteerAndSpinWheels() {
+        val world = BiomeWorld(BiomeType.DESERT)
+        val settings = SimSettings(windEnabled = false)
+        val landFleet = listOf(
+            AirframeType.LAND_BADGER,
+            AirframeType.LAND_TITAN,
+            AirframeType.LAND_VIPER,
+            AirframeType.LAND_BASTION,
+            AirframeType.LAND_NOMAD
+        )
+        for (af in landFleet) {
+            val physics = DronePhysics(af)
+            physics.reset(Vec3(0f, world.heightAt(0f, 240f) + 0.12f, 240f))
+            repeat(120 * 2) {
+                physics.step(1f / 120f, PilotInput(pitch = -0.9f, roll = 0.35f, yaw = 0.5f), world, settings, it / 120f, WeatherType.CLEAR)
+            }
+            assertTrue("${af.code} should drive forward, spd=${physics.state.speedMs}", physics.state.speedMs > 5f)
+            assertTrue("${af.code} wheels must spin when driving, spin=${physics.state.wheelSpinRad}", physics.state.wheelSpinRad > 10f)
+            assertTrue("${af.code} turret should rotate independently", abs(physics.state.turretYawOffsetRad) > 0.25f)
+        }
+        // Tracked tank pivots in place while stationary; Ackermann 4x4 turns much slower when stopped
+        val tank = DronePhysics(AirframeType.LAND_TITAN)
+        tank.reset(Vec3(0f, world.heightAt(0f, 240f) + 0.12f, 240f))
+        val tankStartYaw = tank.state.rot.toYawPitchRoll().x
+        repeat(120) {
+            tank.step(1f / 120f, PilotInput(pitch = 0f, roll = 0.9f), world, settings, it / 120f, WeatherType.CLEAR)
+        }
+        assertTrue("MBT-10 tank should pivot smoothly in place", abs(tank.state.rot.toYawPitchRoll().x - tankStartYaw) > 0.5f)
+    }
+
+    @Test
+    fun expanded4KmMapsIncludeDenseBuildingsAndEnemyTanks() {
+        for (b in BiomeType.entries) {
+            val w = BiomeWorld(b)
+            assertEquals("Expected 4km x 4km map (halfSizeM=2000f)", 2000f, w.halfSizeM, 0.1f)
+            assertTrue("Biome $b should have expanded props (>150), got ${w.props.size}", w.props.size > 150)
+            if (b == BiomeType.CITY) {
+                assertTrue("City should contain >150 buildings/blocks, got ${w.boxes.size}", w.boxes.size > 150)
+            }
+        }
+        val engine = SimulationEngine()
+        engine.loadMission(MissionCatalog.missions.first { it.id == "mis_red_dune" }, AirframeType.LAND_TITAN, hangarMode = false)
+        assertTrue("OP-03 should spawn ENEMY_TANK", engine.latestSnapshot!!.units.any { it.type == NpcType.ENEMY_TANK })
+    }
 }

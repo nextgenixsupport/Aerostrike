@@ -49,6 +49,18 @@ enum class PropKind {
     RADAR_BUNKER,
     RADIO_TOWER,
     HANGAR_DEPOT,
+    CONTROL_TOWER,
+    WAREHOUSE,
+    BARRACKS,
+    CHECKPOINT,
+    CONTAINER,
+    PORT_CRANE,
+    WIND_TURBINE,
+    WATER_TOWER,
+    SOLAR_PANEL,
+    GAS_STATION,
+    STREET_LAMP,
+    BARRIER,
     PINE_TREE,
     PALM_TREE,
     ROCK_BOULDER,
@@ -69,10 +81,11 @@ data class SceneryProp(
 data class WaypointRoute(val points: List<Vec3>)
 
 /**
- * Deterministic procedural 4-biome world model shared by Physics, Ballistics/CCIP, AI, and GLES 3.0 renderer.
+ * Deterministic procedural 4-biome world model (4.0 km × 4.0 km!) shared by Physics, Ballistics/CCIP,
+ * AI navigation, and GLES 3.0 renderer.
  */
 class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
-    val halfSizeM: Float = 1200f
+    val halfSizeM: Float = 2000f
     val waterLevel: Float = 0f
     val hasWater: Boolean = (biome == BiomeType.COAST)
 
@@ -95,122 +108,205 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
 
         when (biome) {
             BiomeType.COAST -> {
-                // Main island helipad & harbor pier
                 val padX = -120f; val padZ = 140f
                 val padY = max(2.2f, heightAt(padX, padZ))
                 pads.add(Vec3(padX, padY, padZ))
+                pads.add(Vec3(-60f, max(4f, heightAt(-60f, -340f)), -340f))
 
-                // Harbor quay dock
-                boxList.add(WorldBox(nextId++, -120f, -2f, 200f, 38f, 4.2f, 12f, PropKind.HARBOR_PIER, 0.44f, 0.46f, 0.48f, true))
-                // Lighthouse on eastern rocky headland
+                // Harbor quay dock + authentic port complex!
+                boxList.add(WorldBox(nextId++, -120f, -2f, 206f, 52f, 4.2f, 16f, PropKind.HARBOR_PIER, 0.44f, 0.46f, 0.48f, true))
+                boxList.add(WorldBox(nextId++, -162f, 0.2f, 206f, 7f, 34f, 21f, PropKind.PORT_CRANE))
+                boxList.add(WorldBox(nextId++, -82f, 0.2f, 206f, 7f, 34f, 21f, PropKind.PORT_CRANE))
+                for (ci in 0 until 6) {
+                    val cx = -150f + (ci % 3) * 10f
+                    val cz = 186f - (ci / 3) * 6f
+                    val cy = max(2.0f, heightAt(cx, cz))
+                    propList.add(SceneryProp(cx, cy - 0.1f, cz, 1.0f, if (ci % 2 == 0) 0f else 1.57f, PropKind.CONTAINER))
+                }
+                // Airfield control tower, warehouses, barracks, checkpoint, gas station & water tower on main island
+                val ctY = max(3f, heightAt(-178f, 118f))
+                boxList.add(WorldBox(nextId++, -178f, ctY - 1f, 118f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+                boxList.add(WorldBox(nextId++, -220f, max(3f, heightAt(-220f, 92f)) - 1f, 92f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                boxList.add(WorldBox(nextId++, -62f, max(3f, heightAt(-62f, 88f)) - 1f, 88f, 13.5f, 12f, 7f, PropKind.BARRACKS))
+                boxList.add(WorldBox(nextId++, -34f, max(3f, heightAt(-34f, 132f)) - 1f, 132f, 7f, 8f, 7.5f, PropKind.CHECKPOINT))
+                boxList.add(WorldBox(nextId++, -198f, max(3f, heightAt(-198f, 160f)) - 1f, 160f, 10f, 7f, 9f, PropKind.GAS_STATION))
+                boxList.add(WorldBox(nextId++, -154f, max(3f, heightAt(-154f, 52f)) - 1f, 52f, 4f, 22f, 4f, PropKind.WATER_TOWER))
+
+                // Lighthouse on eastern rocky headland + animated coastal wind farm!
                 val lhX = 240f; val lhZ = 40f
-                val lhY = heightAt(lhX, lhZ)
-                boxList.add(WorldBox(nextId++, lhX, lhY - 2f, lhZ, 6f, 42f, 6f, PropKind.LIGHTHOUSE, 0.90f, 0.91f, 0.92f))
-                // Radar outpost bunker on north island
-                val radX = -60f; val radZ = -320f
-                val radY = max(4f, heightAt(radX, radZ))
-                boxList.add(WorldBox(nextId++, radX, radY - 1f, radZ, 12f, 10f, 12f, PropKind.RADAR_BUNKER, 0.48f, 0.50f, 0.47f))
-                boxList.add(WorldBox(nextId++, -260f, max(3f, heightAt(-260f, -210f)) - 1f, -210f, 16f, 9f, 10f, PropKind.HANGAR_DEPOT, 0.52f, 0.54f, 0.52f))
-
-                // Coastal palms & boulders
-                for (i in 0 until 210) {
-                    val x = (rng.nextFloat() * 2f - 1f) * 900f
-                    val z = (rng.nextFloat() * 2f - 1f) * 900f
-                    val h = heightAt(x, z)
-                    if (h > 2.6f && h < 34f && dist2(x, z, padX, padZ) > 36f) {
-                        val kind = if (h < 14f) PropKind.PALM_TREE else PropKind.PINE_TREE
-                        propList.add(SceneryProp(x, h, z, 0.85f + rng.nextFloat() * 0.65f, rng.nextFloat() * 6.28f, kind))
-                    } else if (h > 0.6f && h < 8f && rng.nextFloat() < 0.25f) {
-                        propList.add(SceneryProp(x, h - 0.4f, z, 1.4f + rng.nextFloat() * 2.2f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
-                    }
+                boxList.add(WorldBox(nextId++, lhX, heightAt(lhX, lhZ) - 2f, lhZ, 6f, 42f, 6f, PropKind.LIGHTHOUSE))
+                val turbineSpots = listOf(
+                    Vec3(260f, 0f, -20f), Vec3(300f, 0f, -65f), Vec3(210f, 0f, 110f),
+                    Vec3(-580f, 0f, -420f), Vec3(-630f, 0f, -350f), Vec3(580f, 0f, -480f)
+                )
+                for (ts in turbineSpots) {
+                    val ty = heightAt(ts.x, ts.z)
+                    if (ty > 1.5f) propList.add(SceneryProp(ts.x, ty - 0.5f, ts.z, 1f, rng.nextFloat() * 0.4f, PropKind.WIND_TURBINE))
                 }
 
-                // Sea patrol routes around the archipelago
+                // North outpost island
+                boxList.add(WorldBox(nextId++, -60f, max(4f, heightAt(-60f, -320f)) - 1f, -320f, 12f, 10f, 12f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, -260f, max(3f, heightAt(-260f, -210f)) - 1f, -210f, 16f, 9f, 10f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, -140f, max(3f, heightAt(-140f, -280f)) - 1f, -280f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                boxList.add(WorldBox(nextId++, -200f, max(3f, heightAt(-200f, -340f)) - 1f, -340f, 13.5f, 12f, 7f, PropKind.BARRACKS))
+                // Far-west & far-east island bases in expanded 4 km ocean!
+                boxList.add(WorldBox(nextId++, -680f, max(3f, heightAt(-680f, -260f)) - 1f, -260f, 14f, 10f, 10f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, -645f, max(3f, heightAt(-645f, -295f)) - 1f, -295f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+                boxList.add(WorldBox(nextId++, 640f, max(3f, heightAt(640f, -520f)) - 1f, -520f, 12f, 10f, 12f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, 685f, max(3f, heightAt(685f, -490f)) - 1f, -490f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+
+                // Lush coastal palm groves, hilltop pines & shoreline boulders sampled across ALL 5 islands!
+                val islands = arrayOf(
+                    Triple(-80f, 120f, 290f), Triple(-140f, -280f, 240f),
+                    Triple(240f, 40f, 145f), Triple(-660f, -300f, 240f), Triple(660f, -500f, 230f)
+                )
+                for ((ix, iz, ir) in islands) {
+                    var placed = 0
+                    var tries = 0
+                    while (placed < 52 && tries < 220) {
+                        tries++
+                        val a = rng.nextFloat() * 6.283f
+                        val r = sqrt(rng.nextFloat()) * ir
+                        val x = ix + cos(a) * r
+                        val z = iz + sin(a) * r
+                        val h = heightAt(x, z)
+                        if (dist2(x, z, padX, padZ) < 38f || dist2(x, z, -120f, 200f) < 48f) continue
+                        if (h > 2.6f && h < 42f) {
+                            val kind = if (h < 16f) PropKind.PALM_TREE else PropKind.PINE_TREE
+                            propList.add(SceneryProp(x, h - 0.2f, z, 0.85f + rng.nextFloat() * 0.7f, rng.nextFloat() * 6.28f, kind))
+                            placed++
+                        } else if (h > 0.4f && h <= 2.6f && rng.nextFloat() < 0.45f) {
+                            propList.add(SceneryProp(x, h - 0.4f, z, 1.4f + rng.nextFloat() * 2.4f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
+                            placed++
+                        }
+                    }
+                }
+                for (bi in -3..3) {
+                    val bx = -120f + bi * 3.4f; val bz = 172f
+                    propList.add(SceneryProp(bx, max(2f, heightAt(bx, bz)) - 0.1f, bz, 1f, 0f, PropKind.BARRIER))
+                }
+
+                // Expanded sea patrol routes across 4 km archipelago
                 sea.add(WaypointRoute(listOf(
-                    Vec3(80f, 0f, 320f), Vec3(380f, 0f, 260f), Vec3(460f, 0f, -120f),
-                    Vec3(180f, 0f, -460f), Vec3(-220f, 0f, -480f), Vec3(-420f, 0f, -60f)
+                    Vec3(80f, 0f, 340f), Vec3(440f, 0f, 300f), Vec3(620f, 0f, -120f),
+                    Vec3(320f, 0f, -720f), Vec3(-260f, 0f, -680f), Vec3(-460f, 0f, -80f)
                 )))
                 sea.add(WaypointRoute(listOf(
-                    Vec3(40f, 0f, 190f), Vec3(140f, 0f, 420f), Vec3(-320f, 0f, 440f),
-                    Vec3(-480f, 0f, 160f), Vec3(-260f, 0f, 290f)
+                    Vec3(40f, 0f, 220f), Vec3(220f, 0f, 680f), Vec3(-480f, 0f, 680f),
+                    Vec3(-920f, 0f, 180f), Vec3(-340f, 0f, 340f)
                 )))
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-160f, heightAt(-160f, 110f), 110f),
+                    Vec3(-175f, heightAt(-175f, 110f), 110f),
                     Vec3(-80f, heightAt(-80f, 80f), 80f),
-                    Vec3(20f, heightAt(20f, 90f), 90f)
+                    Vec3(20f, heightAt(20f, 95f), 95f)
                 )))
             }
 
             BiomeType.DESERT -> {
                 val padX = 0f; val padZ = 240f
                 pads.add(Vec3(padX, heightAt(padX, padZ), padZ))
+                pads.add(Vec3(0f, heightAt(0f, -180f), -180f))
 
-                // Forward Operating Base compound + depot structures
+                // Main FOB Airbase & Logistics Compound
                 val fobZ = -180f
                 val fy = heightAt(0f, fobZ)
-                boxList.add(WorldBox(nextId++, -34f, fy - 1f, fobZ - 14f, 14f, 8f, 9f, PropKind.HANGAR_DEPOT, 0.72f, 0.62f, 0.46f))
-                boxList.add(WorldBox(nextId++, 38f, fy - 1f, fobZ + 12f, 12f, 10f, 10f, PropKind.RADAR_BUNKER, 0.68f, 0.58f, 0.44f))
-                boxList.add(WorldBox(nextId++, 0f, fy - 1f, fobZ - 48f, 3.2f, 34f, 3.2f, PropKind.RADIO_TOWER, 0.55f, 0.48f, 0.42f))
-                // Outpost 2 further west
-                val oy = heightAt(-340f, -60f)
-                boxList.add(WorldBox(nextId++, -340f, oy - 1f, -60f, 14f, 8f, 10f, PropKind.HANGAR_DEPOT, 0.70f, 0.58f, 0.42f))
-                boxList.add(WorldBox(nextId++, -305f, heightAt(-305f, -45f) - 1f, -45f, 10f, 11f, 10f, PropKind.RADAR_BUNKER, 0.64f, 0.54f, 0.40f))
-
-                // Oasis palms & sandstone boulders
-                val oasisX = 250f; val oasisZ = 40f
-                for (i in 0 until 42) {
-                    val a = rng.nextFloat() * 6.28f
-                    val r = 16f + rng.nextFloat() * 34f
-                    val px = oasisX + cos(a) * r
-                    val pz = oasisZ + sin(a) * r
-                    propList.add(SceneryProp(px, heightAt(px, pz), pz, 0.9f + rng.nextFloat() * 0.55f, rng.nextFloat() * 6.28f, PropKind.PALM_TREE))
+                boxList.add(WorldBox(nextId++, -34f, fy - 1f, fobZ - 14f, 14f, 8f, 9f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, 38f, fy - 1f, fobZ + 12f, 12f, 10f, 10f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, 0f, fy - 1f, fobZ - 48f, 3.2f, 34f, 3.2f, PropKind.RADIO_TOWER))
+                boxList.add(WorldBox(nextId++, -58f, fy - 1f, fobZ + 22f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+                boxList.add(WorldBox(nextId++, 28f, fy - 1f, fobZ - 30f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                boxList.add(WorldBox(nextId++, -36f, fy - 1f, fobZ + 38f, 13.5f, 12f, 7f, PropKind.BARRACKS))
+                boxList.add(WorldBox(nextId++, 0f, fy - 1f, fobZ + 60f, 7f, 8f, 7.5f, PropKind.CHECKPOINT))
+                boxList.add(WorldBox(nextId++, 72f, heightAt(72f, fobZ - 10f) - 1f, fobZ - 10f, 4f, 22f, 4f, PropKind.WATER_TOWER))
+                // Highway gas station pitstop near spawn route
+                boxList.add(WorldBox(nextId++, 64f, heightAt(64f, 165f) - 1f, 165f, 10f, 7f, 9f, PropKind.GAS_STATION))
+                // Solar farm array + containers + jersey barriers
+                for (si in 0 until 8) {
+                    val sx = 92f + (si % 4) * 11f; val sz = fobZ + 20f + (si / 4) * 12f
+                    propList.add(SceneryProp(sx, heightAt(sx, sz) - 0.1f, sz, 1f, 0.25f, PropKind.SOLAR_PANEL))
                 }
-                for (i in 0 until 135) {
-                    val x = (rng.nextFloat() * 2f - 1f) * 980f
-                    val z = (rng.nextFloat() * 2f - 1f) * 980f
-                    if (dist2(x, z, padX, padZ) > 38f) {
-                        propList.add(SceneryProp(x, heightAt(x, z) - 0.8f, z, 1.8f + rng.nextFloat() * 4.0f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
+                for (ci in 0 until 8) {
+                    val cx = -58f + (ci % 4) * 7.5f; val cz = fobZ - 42f - (ci / 4) * 7f
+                    propList.add(SceneryProp(cx, heightAt(cx, cz) - 0.1f, cz, 1f, if (ci % 2 == 0) 0f else 1.57f, PropKind.CONTAINER))
+                }
+                for (bi in -3..3) {
+                    val bx = bi * 3.5f; val bz = fobZ + 72f
+                    propList.add(SceneryProp(bx, heightAt(bx, bz) - 0.1f, bz, 1f, 0f, PropKind.BARRIER))
+                }
+
+                // Outpost 2 (West) & Outpost 3 (Far East industrial depot)
+                val oy = heightAt(-340f, -60f)
+                boxList.add(WorldBox(nextId++, -340f, oy - 1f, -60f, 14f, 8f, 10f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, -305f, heightAt(-305f, -45f) - 1f, -45f, 10f, 11f, 10f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, -368f, heightAt(-368f, -84f) - 1f, -84f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                boxList.add(WorldBox(nextId++, 580f, heightAt(580f, -460f) - 1f, -460f, 14f, 8f, 10f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, 615f, heightAt(615f, -440f) - 1f, -440f, 13.5f, 12f, 7f, PropKind.BARRACKS))
+                boxList.add(WorldBox(nextId++, 550f, heightAt(550f, -490f) - 1f, -490f, 4f, 22f, 4f, PropKind.WATER_TOWER))
+                boxList.add(WorldBox(nextId++, -620f, heightAt(-620f, 380f) - 1f, 380f, 10f, 7f, 9f, PropKind.GAS_STATION))
+                boxList.add(WorldBox(nextId++, -655f, heightAt(-655f, 360f) - 1f, 360f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+
+                // Oasis palms (2 oases!) & sandstone boulders across 4 km desert
+                for ((ox, oz) in listOf(250f to 40f, -520f to -540f)) {
+                    for (i in 0 until 45) {
+                        val a = rng.nextFloat() * 6.28f; val r = 16f + rng.nextFloat() * 38f
+                        val px = ox + cos(a) * r; val pz = oz + sin(a) * r
+                        propList.add(SceneryProp(px, heightAt(px, pz), pz, 0.9f + rng.nextFloat() * 0.6f, rng.nextFloat() * 6.28f, PropKind.PALM_TREE))
+                    }
+                }
+                for (i in 0 until 240) {
+                    val x = (rng.nextFloat() * 2f - 1f) * 1650f
+                    val z = (rng.nextFloat() * 2f - 1f) * 1650f
+                    if (dist2(x, z, padX, padZ) > 40f && dist2(x, z, 0f, fobZ) > 75f) {
+                        propList.add(SceneryProp(x, heightAt(x, z) - 0.8f, z, 1.8f + rng.nextFloat() * 4.2f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
                     }
                 }
 
-                // Convoy canyon highways
+                // Expanded convoy canyon highways
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-520f, 0f, 180f), Vec3(-280f, 0f, 60f), Vec3(-60f, 0f, -120f),
-                    Vec3(180f, 0f, -220f), Vec3(460f, 0f, -140f), Vec3(580f, 0f, 80f)
+                    Vec3(-920f, 0f, 320f), Vec3(-520f, 0f, 180f), Vec3(-280f, 0f, 60f), Vec3(-60f, 0f, -120f),
+                    Vec3(180f, 0f, -220f), Vec3(460f, 0f, -140f), Vec3(880f, 0f, 120f)
                 ).map { Vec3(it.x, heightAt(it.x, it.z), it.z) }))
                 roads.add(WaypointRoute(listOf(
-                    Vec3(380f, 0f, 340f), Vec3(140f, 0f, 120f), Vec3(-40f, 0f, -40f),
-                    Vec3(-320f, 0f, -260f), Vec3(-560f, 0f, -380f)
+                    Vec3(680f, 0f, 620f), Vec3(380f, 0f, 340f), Vec3(140f, 0f, 120f), Vec3(-40f, 0f, -40f),
+                    Vec3(-320f, 0f, -260f), Vec3(-860f, 0f, -620f)
                 ).map { Vec3(it.x, heightAt(it.x, it.z), it.z) }))
             }
 
             BiomeType.CITY -> {
                 pads.add(Vec3(0f, 0f, 340f))
+                pads.add(Vec3(0f, 0f, 0f))
 
-                // Procedural urban grid leaving crisp arterial avenues wide enough for low-altitude flying!
+                // HUGE 13×13 Urban Metro Grid (±624m core + industrial outer ring!)
                 val blockSpacing = 104f
-                val gridRadius = 4
+                val gridRadius = 6
                 for (gx in -gridRadius..gridRadius) {
                     for (gz in -gridRadius..gridRadius) {
-                        // Central avenue corridor + spawn plaza kept clear
-                        if (gx == 0 && gz >= 2) continue
-                        if (gx == 0 && gz == 0) {
-                            // Central plaza pad + iconic tower flanks skipped
-                            pads.add(Vec3(0f, 0f, 0f))
-                            continue
-                        }
+                        // Central spawn grand boulevard + central plaza kept clear (preserving TRN-02 canyon at x=+52m & LOS!)
+                        if (gx == 0 && gz >= 1 && gz <= 4) continue
+                        if (gx == 0 && gz == 0) continue
                         val cx = gx * blockSpacing
                         val cz = gz * blockSpacing
                         val distFromCenter = sqrt((gx * gx + gz * gz).toFloat())
-                        val numSub = if (distFromCenter < 2.2f) 2 else 1
+                        // Outer ring features industrial warehouses, barracks & gas stations!
+                        if (distFromCenter >= 5.6f) {
+                            val roll = (abs(gx * 7 + gz * 13) % 4)
+                            when (roll) {
+                                0 -> boxList.add(WorldBox(nextId++, cx, 0f, cz, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                                1 -> boxList.add(WorldBox(nextId++, cx, 0f, cz, 10f, 7f, 9f, PropKind.GAS_STATION))
+                                2 -> boxList.add(WorldBox(nextId++, cx, 0f, cz, 13.5f, 12f, 7f, PropKind.BARRACKS))
+                                else -> boxList.add(WorldBox(nextId++, cx, 0f, cz, 14f, 18f + rng.nextFloat() * 14f, 14f, PropKind.BUILDING_CONCRETE, 0.42f, 0.44f, 0.48f))
+                            }
+                            continue
+                        }
+                        val numSub = if (distFromCenter < 2.6f) 2 else 1
                         for (s in 0 until numSub) {
                             val offX = if (numSub == 2) (if (s == 0) -17f else 17f) else (rng.nextFloat() - 0.5f) * 14f
                             val offZ = if (numSub == 2) (if (s == 0) -12f else 12f) else (rng.nextFloat() - 0.5f) * 14f
                             val w = 13f + rng.nextFloat() * 10f
                             val d = 13f + rng.nextFloat() * 10f
-                            val hBase = max(18f, 120f - distFromCenter * 20f)
+                            val hBase = max(20f, 138f - distFromCenter * 18f)
                             val h = hBase * (0.55f + rng.nextFloat() * 0.72f)
-                            val isGlass = rng.nextFloat() < 0.55f
+                            val isGlass = rng.nextFloat() < 0.60f
                             val tint = 0.24f + rng.nextFloat() * 0.24f
                             val kind = if (isGlass) PropKind.BUILDING_GLASS else PropKind.BUILDING_CONCRETE
                             val cR = if (isGlass) tint * 0.78f else tint * 1.02f
@@ -221,25 +317,48 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
                         }
                     }
                 }
-                // Perimeter park trees along main avenues
-                for (i in -4..4) {
-                    if (i == 0) continue
-                    val z = i * 52f
-                    propList.add(SceneryProp(-46f, 0f, z, 0.9f, i * 1.1f, PropKind.PINE_TREE))
-                    propList.add(SceneryProp(46f, 0f, z, 0.9f, i * 2.3f, PropKind.PINE_TREE))
+                // Central Plaza Landmark Tower, Helipad Control Tower & Water Towers
+                boxList.add(WorldBox(nextId++, -28f, 0f, 340f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+                boxList.add(WorldBox(nextId++, 28f, 0f, 318f, 7f, 8f, 7.5f, PropKind.CHECKPOINT))
+                for (ci in 0 until 6) {
+                    propList.add(SceneryProp(-24f + ci * 7f, -0.1f, 368f, 1f, 0f, PropKind.BARRIER))
                 }
-                // City avenue loops for NPC vehicles
+                // Street lamps & park trees lining both N-S and E-W grand boulevards (avoiding TRN-02 center!)
+                for (i in -6..6) {
+                    if (i == 0) continue
+                    val p = i * 52f
+                    propList.add(SceneryProp(-42f, 0f, p, 0.95f, i * 1.1f, PropKind.PINE_TREE))
+                    propList.add(SceneryProp(42f, 0f, p, 0.95f, i * 2.3f, PropKind.PINE_TREE))
+                    propList.add(SceneryProp(p, 0f, -42f, 0.95f, i * 1.7f, PropKind.PINE_TREE))
+                    propList.add(SceneryProp(p, 0f, 42f, 0.95f, i * 0.9f, PropKind.PINE_TREE))
+                    propList.add(SceneryProp(-62f, 0f, p, 1f, 1.57f, PropKind.STREET_LAMP))
+                    propList.add(SceneryProp(62f, 0f, p, 1f, 1.57f, PropKind.STREET_LAMP))
+                    propList.add(SceneryProp(p, 0f, -62f, 1f, 0f, PropKind.STREET_LAMP))
+                    propList.add(SceneryProp(p, 0f, 62f, 1f, 0f, PropKind.STREET_LAMP))
+                }
+                // Industrial shipping container yards in all 4 outer corners
+                val yards = listOf(-740f to -500f, 700f to -500f, -720f to 500f, 680f to 500f)
+                for ((yx, yz) in yards) {
+                    for (k in 0 until 12) {
+                        propList.add(SceneryProp(yx + (k % 4) * 8f, 0f, yz + (k / 4) * 7f, 1f, if (k % 2 == 0) 0f else 1.57f, PropKind.CONTAINER))
+                    }
+                }
+                // Solar array plaza at central park corners
+                for (si in 0 until 8) {
+                    propList.add(SceneryProp(-34f + (si % 4) * 7f, 0f, -34f - (si / 4) * 8f, 0.95f, 0f, PropKind.SOLAR_PANEL))
+                }
+                // Expanded city avenue loops for NPC convoys
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-52f, 0f, 380f), Vec3(-52f, 0f, -380f),
-                    Vec3(52f, 0f, -380f), Vec3(52f, 0f, 380f)
+                    Vec3(-52f, 0f, 540f), Vec3(-52f, 0f, -540f),
+                    Vec3(52f, 0f, -540f), Vec3(52f, 0f, 540f)
                 )))
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-380f, 0f, 52f), Vec3(380f, 0f, 52f),
-                    Vec3(380f, 0f, -52f), Vec3(-380f, 0f, -52f)
+                    Vec3(-540f, 0f, 52f), Vec3(540f, 0f, 52f),
+                    Vec3(540f, 0f, -52f), Vec3(-540f, 0f, -52f)
                 )))
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-260f, 0f, -260f), Vec3(260f, 0f, -260f),
-                    Vec3(260f, 0f, 260f), Vec3(-260f, 0f, 260f)
+                    Vec3(-364f, 0f, -364f), Vec3(364f, 0f, -364f),
+                    Vec3(364f, 0f, 364f), Vec3(-364f, 0f, 364f)
                 )))
             }
 
@@ -247,36 +366,61 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
                 val padX = -40f; val padZ = 220f
                 val padY = heightAt(padX, padZ)
                 pads.add(Vec3(padX, padY, padZ))
+                pads.add(Vec3(-260f, heightAt(-260f, -155f), -155f))
+
+                // Valley Forward Airbase near spawn
+                boxList.add(WorldBox(nextId++, -78f, heightAt(-78f, 200f) - 2f, 200f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+                boxList.add(WorldBox(nextId++, -12f, heightAt(-12f, 185f) - 2f, 185f, 7f, 8f, 7.5f, PropKind.CHECKPOINT))
+                boxList.add(WorldBox(nextId++, -96f, heightAt(-96f, 240f) - 2f, 240f, 13.5f, 12f, 7f, PropKind.BARRACKS))
 
                 // Summit radio relay compound
                 val relX = 110f; val relZ = -210f
                 val relY = heightAt(relX, relZ)
-                boxList.add(WorldBox(nextId++, relX, relY - 3f, relZ, 11f, 9f, 11f, PropKind.RADAR_BUNKER, 0.44f, 0.46f, 0.50f))
-                boxList.add(WorldBox(nextId++, relX + 22f, heightAt(relX + 22f, relZ - 14f) - 3f, relZ - 14f, 3f, 44f, 3f, PropKind.RADIO_TOWER, 0.72f, 0.24f, 0.20f))
+                boxList.add(WorldBox(nextId++, relX, relY - 3f, relZ, 11f, 9f, 11f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, relX + 22f, heightAt(relX + 22f, relZ - 14f) - 3f, relZ - 14f, 3f, 44f, 3f, PropKind.RADIO_TOWER))
+                boxList.add(WorldBox(nextId++, relX - 24f, heightAt(relX - 24f, relZ + 12f) - 3f, relZ + 12f, 4f, 22f, 4f, PropKind.WATER_TOWER))
+                for (si in 0 until 6) {
+                    val sx = relX + 10f + (si % 3) * 10f; val sz = relZ + 24f + (si / 3) * 10f
+                    propList.add(SceneryProp(sx, heightAt(sx, sz) - 0.3f, sz, 1f, 0.4f, PropKind.SOLAR_PANEL))
+                }
 
-                // West ridge fortification
+                // West ridge citadel + containers
                 val fortX = -260f; val fortZ = -180f
                 val fortY = heightAt(fortX, fortZ)
-                boxList.add(WorldBox(nextId++, fortX, fortY - 3f, fortZ, 16f, 9f, 10f, PropKind.HANGAR_DEPOT, 0.42f, 0.44f, 0.45f))
-                boxList.add(WorldBox(nextId++, fortX + 26f, heightAt(fortX + 26f, fortZ + 8f) - 3f, fortZ + 8f, 10f, 10f, 10f, PropKind.RADAR_BUNKER, 0.45f, 0.47f, 0.48f))
+                boxList.add(WorldBox(nextId++, fortX, fortY - 3f, fortZ, 16f, 9f, 10f, PropKind.HANGAR_DEPOT))
+                boxList.add(WorldBox(nextId++, fortX + 26f, heightAt(fortX + 26f, fortZ + 8f) - 3f, fortZ + 8f, 10f, 10f, 10f, PropKind.RADAR_BUNKER))
+                boxList.add(WorldBox(nextId++, fortX - 28f, heightAt(fortX - 28f, fortZ + 14f) - 3f, fortZ + 14f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+                for (ci in 0 until 6) {
+                    val cx = fortX - 20f + (ci % 3) * 8f; val cz = fortZ - 26f - (ci / 3) * 6f
+                    propList.add(SceneryProp(cx, heightAt(cx, cz) - 0.4f, cz, 1f, 0.2f, PropKind.CONTAINER))
+                }
 
-                // Dense alpine pine belt below snowline + scree boulders
-                for (i in 0 until 290) {
-                    val x = (rng.nextFloat() * 2f - 1f) * 980f
-                    val z = (rng.nextFloat() * 2f - 1f) * 980f
+                // High-altitude alpine ridge wind turbines (6 animated spinning turbines!)
+                for ((tx, tz) in listOf(
+                    260f to 160f, 340f to 90f, 410f to 20f,
+                    -420f to -300f, -490f to -240f, 620f to -540f
+                )) {
+                    val ty = heightAt(tx, tz)
+                    propList.add(SceneryProp(tx, ty - 0.8f, tz, 1f, rng.nextFloat() * 0.6f, PropKind.WIND_TURBINE))
+                }
+
+                // Dense alpine pine belt & scree boulders across 4 km mountain range
+                for (i in 0 until 540) {
+                    val x = (rng.nextFloat() * 2f - 1f) * 1650f
+                    val z = (rng.nextFloat() * 2f - 1f) * 1650f
                     val h = heightAt(x, z)
                     val slope = surfaceNormal(x, z).y
-                    if (h > 10f && h < 74f && slope > 0.72f && dist2(x, z, padX, padZ) > 30f) {
-                        propList.add(SceneryProp(x, h - 0.5f, z, 0.9f + rng.nextFloat() * 1.1f, rng.nextFloat() * 6.28f, PropKind.PINE_TREE))
-                    } else if (h >= 74f && rng.nextFloat() < 0.18f) {
-                        propList.add(SceneryProp(x, h - 0.8f, z, 1.5f + rng.nextFloat() * 3.0f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
+                    if (h > 10f && h < 82f && slope > 0.70f && dist2(x, z, padX, padZ) > 36f) {
+                        propList.add(SceneryProp(x, h - 0.5f, z, 0.9f + rng.nextFloat() * 1.15f, rng.nextFloat() * 6.28f, PropKind.PINE_TREE))
+                    } else if (h >= 82f && rng.nextFloat() < 0.22f) {
+                        propList.add(SceneryProp(x, h - 0.8f, z, 1.5f + rng.nextFloat() * 3.2f, rng.nextFloat() * 6.28f, PropKind.ROCK_BOULDER))
                     }
                 }
 
-                // Mountain valley road
+                // Expanded mountain valley highway
                 roads.add(WaypointRoute(listOf(
-                    Vec3(-320f, 0f, 260f), Vec3(-140f, 0f, 120f), Vec3(40f, 0f, 20f),
-                    Vec3(180f, 0f, -80f), Vec3(360f, 0f, -190f)
+                    Vec3(-640f, 0f, 480f), Vec3(-320f, 0f, 260f), Vec3(-140f, 0f, 120f), Vec3(40f, 0f, 20f),
+                    Vec3(180f, 0f, -80f), Vec3(360f, 0f, -190f), Vec3(720f, 0f, -420f)
                 ).map { Vec3(it.x, heightAt(it.x, it.z), it.z) }))
             }
         }
@@ -297,42 +441,45 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
     fun heightAt(x: Float, z: Float): Float {
         return when (biome) {
             BiomeType.COAST -> {
-                // Main island + north outpost island + east lighthouse peninsula
-                val dMain = sqrt((x + 80f) * (x + 80f) + (z - 120f) * (z - 120f)) / 270f
+                val dMain = sqrt((x + 80f) * (x + 80f) + (z - 120f) * (z - 120f)) / 310f
                 val islandMain = (1.0f - dMain * dMain).coerceAtLeast(-0.5f) * 34f
-                val dNorth = sqrt((x + 140f) * (x + 140f) + (z + 280f) * (z + 280f)) / 230f
+                val dNorth = sqrt((x + 140f) * (x + 140f) + (z + 280f) * (z + 280f)) / 260f
                 val islandNorth = (1.0f - dNorth * dNorth).coerceAtLeast(-0.5f) * 30f
-                val dEast = sqrt((x - 240f) * (x - 240f) + (z - 40f) * (z - 40f)) / 130f
+                val dEast = sqrt((x - 240f) * (x - 240f) + (z - 40f) * (z - 40f)) / 150f
                 val islandEast = (1.0f - dEast * dEast).coerceAtLeast(-0.5f) * 24f
-                val base = max(islandMain, max(islandNorth, islandEast))
-                val noise = fbm(x * 0.0042f, z * 0.0042f, 4) * 14f
-                val raw = base + noise - 4.5f
-                raw.coerceAtLeast(-16f)
+                // Outer archipelago islands in expanded 4 km map
+                val dFarW = sqrt((x + 660f) * (x + 660f) + (z + 300f) * (z + 300f)) / 260f
+                val islandFarW = (1.0f - dFarW * dFarW).coerceAtLeast(-0.5f) * 28f
+                val dFarE = sqrt((x - 660f) * (x - 660f) + (z + 500f) * (z + 500f)) / 250f
+                val islandFarE = (1.0f - dFarE * dFarE).coerceAtLeast(-0.5f) * 32f
+                val base = max(max(islandMain, max(islandNorth, islandEast)), max(islandFarW, islandFarE))
+                val noise = fbm(x * 0.0040f, z * 0.0040f, 4) * 14f
+                (base + noise - 4.5f).coerceAtLeast(-16f)
             }
             BiomeType.DESERT -> {
-                // Sweeping barchan dunes + flat-topped sandstone mesas
-                val dune = sin(x * 0.009f + fbm(x * 0.002f, z * 0.002f, 2) * 3.8f) * 11f +
-                    fbm(x * 0.003f, z * 0.003f, 3) * 18f
+                val dune = sin(x * 0.0085f + fbm(x * 0.002f, z * 0.002f, 2) * 3.8f) * 11f +
+                    fbm(x * 0.0028f, z * 0.0028f, 3) * 18f
                 val m1 = mesaPlateau(x, z, 280f, -240f, 115f, 44f)
                 val m2 = mesaPlateau(x, z, -360f, 220f, 130f, 52f)
                 val m3 = mesaPlateau(x, z, 40f, -440f, 95f, 36f)
-                val oasisDip = -exp(-((x - 250f) * (x - 250f) + (z - 40f) * (z - 40f)) / 2600f) * 5.5f
-                // Flatten FOB around (0, -180) and spawn around (0, 240)
-                val flatFob = smoothstep(45f, 120f, sqrt(x * x + (z + 180f) * (z + 180f)))
-                val flatPad = smoothstep(30f, 90f, sqrt(x * x + (z - 240f) * (z - 240f)))
-                val terrain = max(dune * flatFob * flatPad + 6f, max(m1, max(m2, m3))) + oasisDip
+                val m4 = mesaPlateau(x, z, 780f, -680f, 190f, 64f)
+                val m5 = mesaPlateau(x, z, -820f, -480f, 210f, 58f)
+                val oasis1 = -exp(-((x - 250f) * (x - 250f) + (z - 40f) * (z - 40f)) / 2600f) * 5.5f
+                val oasis2 = -exp(-((x + 520f) * (x + 520f) + (z + 540f) * (z + 540f)) / 3200f) * 5.5f
+                val flatFob = smoothstep(65f, 145f, sqrt(x * x + (z + 180f) * (z + 180f)))
+                val flatPad = smoothstep(32f, 95f, sqrt(x * x + (z - 240f) * (z - 240f)))
+                val mesas = max(max(m1, max(m2, m3)), max(m4, m5))
+                val terrain = max(dune * flatFob * flatPad + 6f, mesas) + oasis1 + oasis2
                 terrain.coerceAtLeast(0f)
             }
             BiomeType.CITY -> 0f
             BiomeType.MOUNTAIN -> {
-                // Dramatic glacial valley running NE-SW flanked by alpine peaks
-                val valleyDist = abs((x * 0.65f + z * 0.76f) * 0.0038f)
-                val valleyWall = smoothstep(0.08f, 1.35f, valleyDist) * 118f
-                val ridge = ridgeNoise(x * 0.0028f + 1.3f, z * 0.0028f - 0.7f, 4) * 96f
+                val valleyDist = abs((x * 0.65f + z * 0.76f) * 0.0034f)
+                val valleyWall = smoothstep(0.08f, 1.45f, valleyDist) * 128f
+                val ridge = ridgeNoise(x * 0.0026f + 1.3f, z * 0.0026f - 0.7f, 4) * 108f
                 val micro = fbm(x * 0.011f, z * 0.011f, 3) * 12f
-                val padFlat = smoothstep(26f, 80f, sqrt((x + 40f) * (x + 40f) + (z - 220f) * (z - 220f)))
-                val raw = (valleyWall + ridge * (0.35f + 0.65f * padFlat) + micro * padFlat)
-                // Keep spawn pad nice and elevated on a flat shelf ~28m
+                val padFlat = smoothstep(32f, 95f, sqrt((x + 40f) * (x + 40f) + (z - 220f) * (z - 220f)))
+                val raw = valleyWall + ridge * (0.35f + 0.65f * padFlat) + micro * padFlat
                 lerp(28f, raw.coerceAtLeast(8f), padFlat)
             }
         }

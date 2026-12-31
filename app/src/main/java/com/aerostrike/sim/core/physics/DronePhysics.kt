@@ -60,17 +60,23 @@ data class DroneState(
     var stalling: Boolean = false,     // Fixed-wing stall warning
     var engineSpool: Float = 0.5f,     // 0..1 jet/prop/waterjet/drive load
     var turretYawOffsetRad: Float = 0f,// Land UGV / Naval USV weapon turret azimuth
-    var steeringAngle: Float = 0f,     // USV rudder / UGV skid turn state
-    var onSurface: Boolean = false     // UGV ground contact / USV water contact
+    var steeringAngle: Float = 0f,     // USV rudder / UGV steering wheel angle
+    var onSurface: Boolean = false,    // UGV ground contact / USV water contact
+    var wheelSpinRad: Float = 0f,      // Integrated from signed forward road speed / wheel radius
+    var rotorSpinRad: Float = 0f,      // Integrated from live engineSpool / rotor RPM
+    var braking: Boolean = false,      // Illuminates rear brake lights
+    var gunRecoil: Float = 0f,         // 0..1 weapon barrel recoil kick
+    var gunPitchRad: Float = 0f,       // Turret gun barrel elevation angle
+    var muzzleFlash: Float = 0f        // 0..1 brief additive flash on barrel tip
 )
 
 /**
- * Multi-platform physics solver supporting 5 distinct vehicle classes:
- *  1. MULTIROTOR (Quad/Hex): 6-DOF quaternion, cascaded PID, Ground Effect, VRS
+ * Multi-platform physics solver supporting 5 distinct vehicle classes (10 platforms):
+ *  1. MULTIROTOR (Quad/Heli): 6-DOF quaternion, cascaded PID, Ground Effect, VRS
  *  2. VTOL Tilt-Rotor: Continuous transition between rotor hover (alpha=0) and wing-borne lift (alpha=1)
  *  3. FIXED_WING: True dynamic-pressure lift/drag polar, stall curve, bank-to-turn coordination
  *  4. NAVAL_USV: 4-point Gerstner wave buoyancy, keel lateral drag, waterjet propulsion & heel
- *  5. LAND_UGV: 4-corner terrain heightmap contact suspension, tracked skid steering & climb traction
+ *  5. LAND_UGV (APC, Tank, 4x4, MRAP, Buggy): 4-corner suspension, skid-steer vs Ackermann steering & wheel spin
  */
 class DronePhysics(
     var airframe: AirframeType = AirframeType.RECON_QUAD,
@@ -105,6 +111,12 @@ class DronePhysics(
         state.turretYawOffsetRad = 0f
         state.steeringAngle = 0f
         state.onSurface = false
+        state.wheelSpinRad = 0f
+        state.rotorSpinRad = 0f
+        state.braking = false
+        state.gunRecoil = 0f
+        state.gunPitchRad = 0f
+        state.muzzleFlash = 0f
         altIntegral = 0f
         pitchIntegral = 0f
         rollIntegral = 0f
@@ -190,6 +202,11 @@ class DronePhysics(
             state.pos = Vec3(state.pos.x, 420f, state.pos.z)
             state.vel = Vec3(state.vel.x, min(0f, state.vel.y), state.vel.z)
         }
+
+        // Live animation phase integration (stops cleanly when crashed, scales with spool!)
+        state.rotorSpinRad = (state.rotorSpinRad + dt * (10f + state.engineSpool * 46f)) % 628.3185f
+        if (state.gunRecoil > 0f) state.gunRecoil = (state.gunRecoil - dt * 5.8f).coerceAtLeast(0f)
+        if (state.muzzleFlash > 0f) state.muzzleFlash = (state.muzzleFlash - dt * 18f).coerceAtLeast(0f)
 
         // Battery / Fuel discharge
         if (settings.batteryDrainEnabled && state.batteryPct > 0f) {
@@ -553,7 +570,7 @@ class DronePhysics(
     }
 
     // -----------------------------------------------------------------------
-    // 5. LAND-BASED COMBAT UGV (UGV-8 Badger) — 4-wheel suspension & skid steer
+    // 5. LAND-BASED VEHICLES (APC, MBT Tank, JLTV 4x4, MRAP, Dune Buggy)
     // -----------------------------------------------------------------------
     private fun stepLandUgv(
         dt: Float, rawInput: PilotInput, world: BiomeWorld, settings: SimSettings,
@@ -563,37 +580,84 @@ class DronePhysics(
         val steerCmd = shapeStick(rawInput.roll, settings.stickDeadzone, settings.stickExpo * 0.4f)
         val turretCmd = shapeStick(rawInput.yaw, settings.stickDeadzone, 0.15f)
 
-        // Independent turret rotation on top of armored chassis!
-        state.turretYawOffsetRad = clampAngleRad(state.turretYawOffsetRad - turretCmd * 2.1f * dt)
-        state.steeringAngle = steerCmd
+        val isSkidSteer = (airframe == AirframeType.LAND_TITAN || airframe == AirframeType.LAND_BADGER)
+        val wheelRadius = when (airframe) {
+            AirframeType.LAND_TITAN -> 0.48f
+            AirframeType.LAND_BASTION -> 0.62f
+            AirframeType.LAND_NOMAD -> 0.42f
+            else -> 0.46f
+        }
+        val halfTrackX = when (airframe) {
+            AirframeType.LAND_TITAN -> 1.55f
+            AirframeType.LAND_BASTION -> 1.52f
+            AirframeType.LAND_NOMAD -> 1.24f
+            else -> 1.20f
+        }
+        val halfBaseZ = when (airframe) {
+            AirframeType.LAND_TITAN -> 2.10f
+            AirframeType.LAND_BASTION -> 1.75f
+            AirframeType.LAND_NOMAD -> 1.42f
+            else -> 1.65f
+        }
+        val collRad = when (airframe) {
+            AirframeType.LAND_TITAN -> 2.5f
+            AirframeType.LAND_BASTION -> 2.2f
+            AirframeType.LAND_NOMAD -> 1.6f
+            else -> 1.9f
+        }
+
+        // Independent weapon turret slew on top of chassis
+        val turretSlew = if (airframe == AirframeType.LAND_TITAN) 1.35f else 2.25f
+        state.turretYawOffsetRad = clampAngleRad(state.turretYawOffsetRad - turretCmd * turretSlew * dt)
+        state.steeringAngle += (steerCmd - state.steeringAngle) * (dt * 11f).coerceIn(0f, 1f)
         state.engineSpool += (max(0.10f, abs(driveCmd) * 0.85f + abs(steerCmd) * 0.3f) - state.engineSpool) * (dt * 4f)
         state.rotorRpmNorm.fill(state.engineSpool)
 
         val euler = state.rot.toYawPitchRoll()
-        // Tracked differential skid-steer (can pivot in place!)
-        val yawRate = -steerCmd * 1.45f * settings.stickSensitivity
+        val prevFwd = Vec3(-sin(euler.x), 0f, -cos(euler.x))
+        val prevFwdSpeed = state.vel.dot(prevFwd)
+
+        // Skid-steer (Tank/APC pivot in place) vs Ackermann wheeled steering (4x4/MRAP/Buggy)
+        val yawRate = if (isSkidSteer) {
+            val baseTurn = if (airframe == AirframeType.LAND_TITAN) 1.15f else 1.48f
+            -state.steeringAngle * baseTurn * settings.stickSensitivity
+        } else {
+            val maxTurn = if (airframe == AirframeType.LAND_NOMAD) 1.95f else if (airframe == AirframeType.LAND_VIPER) 1.65f else 1.28f
+            val dirSign = if (prevFwdSpeed < -0.5f) -1f else 1f
+            val speedFactor = (abs(prevFwdSpeed) / 7.5f).coerceIn(0.22f, 1.0f)
+            -state.steeringAngle * maxTurn * speedFactor * dirSign * settings.stickSensitivity
+        }
         val nextYaw = euler.x + yawRate * dt
 
         // 4-corner terrain heightmap suspension contact (FL/FR/RL/RR)
-        val fl = world.heightAt(state.pos.x - sin(nextYaw) * 1.5f - cos(nextYaw) * 1.1f, state.pos.z - cos(nextYaw) * 1.5f + sin(nextYaw) * 1.1f)
-        val fr = world.heightAt(state.pos.x - sin(nextYaw) * 1.5f + cos(nextYaw) * 1.1f, state.pos.z - cos(nextYaw) * 1.5f - sin(nextYaw) * 1.1f)
-        val rl = world.heightAt(state.pos.x + sin(nextYaw) * 1.5f - cos(nextYaw) * 1.1f, state.pos.z + cos(nextYaw) * 1.5f + sin(nextYaw) * 1.1f)
-        val rr = world.heightAt(state.pos.x + sin(nextYaw) * 1.5f + cos(nextYaw) * 1.1f, state.pos.z + cos(nextYaw) * 1.5f - sin(nextYaw) * 1.1f)
+        val fl = world.heightAt(state.pos.x - sin(nextYaw) * halfBaseZ - cos(nextYaw) * halfTrackX, state.pos.z - cos(nextYaw) * halfBaseZ + sin(nextYaw) * halfTrackX)
+        val fr = world.heightAt(state.pos.x - sin(nextYaw) * halfBaseZ + cos(nextYaw) * halfTrackX, state.pos.z - cos(nextYaw) * halfBaseZ - sin(nextYaw) * halfTrackX)
+        val rl = world.heightAt(state.pos.x + sin(nextYaw) * halfBaseZ - cos(nextYaw) * halfTrackX, state.pos.z + cos(nextYaw) * halfBaseZ + sin(nextYaw) * halfTrackX)
+        val rr = world.heightAt(state.pos.x + sin(nextYaw) * halfBaseZ + cos(nextYaw) * halfTrackX, state.pos.z + cos(nextYaw) * halfBaseZ - sin(nextYaw) * halfTrackX)
 
         val avgY = (fl + fr + rl + rr) * 0.25f + 0.12f
-        val terrPitch = atan2((fl + fr) * 0.5f - (rl + rr) * 0.5f, 3.0f).coerceIn(-0.55f, 0.55f)
-        val terrRoll = atan2((fl + rl) * 0.5f - (fr + rr) * 0.5f, 2.2f).coerceIn(-0.45f, 0.45f)
-        val sm = (dt * 10f).coerceIn(0f, 1f)
-        state.rot = Quat.fromYawPitchRoll(nextYaw, euler.y + (terrPitch - euler.y) * sm, euler.z + (terrRoll - euler.z) * sm)
+        val terrPitch = atan2((fl + fr) * 0.5f - (rl + rr) * 0.5f, halfBaseZ * 2f).coerceIn(-0.55f, 0.55f)
+        val terrRoll = atan2((fl + rl) * 0.5f - (fr + rr) * 0.5f, halfTrackX * 2f).coerceIn(-0.45f, 0.45f)
 
         val fwd = Vec3(-sin(nextYaw), 0f, -cos(nextYaw))
         val right = Vec3(cos(nextYaw), 0f, -sin(nextYaw))
         val fwdSpeed = state.vel.dot(fwd)
         val latSpeed = state.vel.dot(right)
 
+        state.braking = (driveCmd * fwdSpeed < -0.5f) || (driveCmd < -0.1f && abs(fwdSpeed) < 2.0f)
+        val accelSquat = (driveCmd * 0.038f).coerceIn(-0.045f, 0.045f)
+        val turnRoll = if (!isSkidSteer) -state.steeringAngle * (fwdSpeed / airframe.maxSpeedMs).coerceIn(-1f, 1f) * 0.075f else 0f
+        val sm = (dt * 10f).coerceIn(0f, 1f)
+        state.rot = Quat.fromYawPitchRoll(
+            nextYaw,
+            euler.y + ((terrPitch + accelSquat) - euler.y) * sm,
+            euler.z + ((terrRoll + turnRoll) - euler.z) * sm
+        )
+
         val thrustN = driveCmd * airframe.maxThrustN
-        val rollDrag = fwdSpeed * 190f + fwdSpeed * abs(fwdSpeed) * 5.2f
-        val latGrip = latSpeed * 2200f
+        val rollDrag = fwdSpeed * (if (airframe == AirframeType.LAND_TITAN) 260f else 155f) + fwdSpeed * abs(fwdSpeed) * airframe.dragCoeff * 1.45f
+        val latGripCoeff = if (airframe == AirframeType.LAND_NOMAD) 1250f else if (isSkidSteer) 2600f else 1950f
+        val latGrip = latSpeed * latGripCoeff
         val accelXZ = (fwd * (thrustN - rollDrag) - right * latGrip) / airframe.massKg
         val nextVelX = state.vel.x + accelXZ.x * dt
         val nextVelZ = state.vel.z + accelXZ.z * dt
@@ -605,12 +669,10 @@ class DronePhysics(
             state.vel = Vec3(-nextVelX * 0.2f, 0f, -nextVelZ * 0.2f)
             hit = true
         } else {
-            // Building side collisions
-            val rad = 1.9f
             var blocked = false
             for (b in world.boxes) {
-                if (nextPos.y < b.topY - 0.5f && nextPos.x > b.minX - rad && nextPos.x < b.maxX + rad &&
-                    nextPos.z > b.minZ - rad && nextPos.z < b.maxZ + rad) {
+                if (nextPos.y < b.topY - 0.5f && nextPos.x > b.minX - collRad && nextPos.x < b.maxX + collRad &&
+                    nextPos.z > b.minZ - collRad && nextPos.z < b.maxZ + collRad) {
                     blocked = true; hit = true; break
                 }
             }
@@ -619,6 +681,8 @@ class DronePhysics(
             } else {
                 state.pos = nextPos
                 state.vel = Vec3(nextVelX, 0f, nextVelZ)
+                // Integrate exact signed wheel rotation from actual road distance!
+                state.wheelSpinRad = (state.wheelSpinRad + (fwdSpeed * dt) / wheelRadius) % 628.3185f
             }
         }
         val hSpd = state.vel.lengthXZ()

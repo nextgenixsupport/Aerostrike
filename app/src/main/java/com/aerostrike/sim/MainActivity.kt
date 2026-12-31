@@ -39,6 +39,7 @@ import com.aerostrike.sim.engine.storage.SettingsStore
 import com.aerostrike.sim.ui.hud.CockpitHud
 import com.aerostrike.sim.ui.screens.BriefingScreen
 import com.aerostrike.sim.ui.screens.DebriefOverlay
+import com.aerostrike.sim.ui.screens.HangarScreen
 import com.aerostrike.sim.ui.screens.MainMenuScreen
 import com.aerostrike.sim.ui.screens.PauseOverlay
 import com.aerostrike.sim.ui.screens.SandboxDrawer
@@ -50,6 +51,7 @@ import kotlinx.coroutines.delay
 
 private enum class AppScreen {
     MENU,
+    HANGAR,
     MISSIONS_BRIEFING,
     TRAINING_BRIEFING,
     SETTINGS,
@@ -158,7 +160,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = screen != AppScreen.MENU) {
                 when (screen) {
-                    AppScreen.MISSIONS_BRIEFING, AppScreen.TRAINING_BRIEFING -> {
+                    AppScreen.HANGAR, AppScreen.MISSIONS_BRIEFING, AppScreen.TRAINING_BRIEFING -> {
                         audio.playUiClick()
                         screen = AppScreen.MENU
                     }
@@ -242,6 +244,10 @@ class MainActivity : ComponentActivity() {
                                     audio.playUiClick()
                                     screen = AppScreen.TRAINING_BRIEFING
                                 },
+                                onOpenHangar = {
+                                    audio.playUiClick()
+                                    screen = AppScreen.HANGAR
+                                },
                                 onLaunchOpenWorld = {
                                     launchSpec(MissionCatalog.openWorldSpec(selectedBiome, selectedWeather, selectedTime))
                                 },
@@ -249,6 +255,50 @@ class MainActivity : ComponentActivity() {
                                     audio.playUiClick()
                                     prevScreenBeforeSettings = AppScreen.MENU
                                     screen = AppScreen.SETTINGS
+                                }
+                            )
+                        }
+
+                        AppScreen.HANGAR -> {
+                            HangarScreen(
+                                selectedBiome = selectedBiome,
+                                selectedAirframe = selectedAirframe,
+                                selectedWeather = selectedWeather,
+                                selectedTime = selectedTime,
+                                onSelectBiome = {
+                                    audio.playUiClick()
+                                    selectedBiome = it
+                                    if (selectedAirframe.category == PlatformCategory.NAVAL_USV && it != BiomeType.COAST) {
+                                        selectedAirframe = AirframeType.RECON_QUAD
+                                    }
+                                    engine.loadMission(MissionCatalog.openWorldSpec(it, selectedWeather, selectedTime), selectedAirframe, hangarMode = true)
+                                },
+                                onSelectAirframe = {
+                                    audio.playUiClick()
+                                    selectedAirframe = it
+                                    if (it == AirframeType.NAVAL_CORSAIR && selectedBiome != BiomeType.COAST) {
+                                        selectedBiome = BiomeType.COAST
+                                    }
+                                    engine.loadMission(MissionCatalog.openWorldSpec(selectedBiome, selectedWeather, selectedTime), it, hangarMode = true)
+                                },
+                                onCycleWeather = {
+                                    audio.playUiClick()
+                                    val all = WeatherType.entries
+                                    selectedWeather = all[(selectedWeather.ordinal + 1) % all.size]
+                                    engine.weather = selectedWeather
+                                },
+                                onCycleTime = {
+                                    audio.playUiClick()
+                                    val all = TimeOfDayPreset.entries
+                                    selectedTime = all[(selectedTime.ordinal + 1) % all.size]
+                                    engine.timeHour = selectedTime.hour
+                                },
+                                onDeploy = {
+                                    launchSpec(MissionCatalog.openWorldSpec(selectedBiome, selectedWeather, selectedTime))
+                                },
+                                onBack = {
+                                    audio.playUiClick()
+                                    screen = AppScreen.MENU
                                 }
                             )
                         }

@@ -79,11 +79,14 @@ object AssetGlLoader {
         return tex
     }
 
-    fun loadPbrModel(context: Context, name: String): PbrAsset {
-        val mesh = loadA3mMesh(context, "models/$name.a3m")
-        val d = loadTexture(context, "textures/m_${name}_d.jpg", repeat = true)
-        val n = loadTexture(context, "textures/m_${name}_n.jpg", repeat = true)
-        val orm = loadTexture(context, "textures/m_${name}_orm.jpg", repeat = true)
+    fun loadPbrModel(context: Context, name: String): PbrAsset =
+        loadPbrModelShared(context, name, name)
+
+    fun loadPbrModelShared(context: Context, meshName: String, texName: String): PbrAsset {
+        val mesh = loadA3mMesh(context, "models/$meshName.a3m")
+        val d = loadTexture(context, "textures/m_${texName}_d.jpg", repeat = true)
+        val n = loadTexture(context, "textures/m_${texName}_n.jpg", repeat = true)
+        val orm = loadTexture(context, "textures/m_${texName}_orm.jpg", repeat = true)
         return PbrAsset(mesh, d, n, orm)
     }
 

@@ -70,14 +70,16 @@ class AerostrikeRenderer(
     private lateinit var cubeMesh: GlMesh
     private lateinit var cubeBottomMesh: GlMesh
     private lateinit var cylMesh: GlMesh
+    private lateinit var wheelMesh: GlMesh
     private lateinit var gateMesh: GlMesh
     private lateinit var boulderMesh: GlMesh
     private lateinit var skyMesh: GlMesh
     private var quadVao = 0
 
-    // 22 Real CC0 PBR .a3m Models (each owns diffuse, normal & ORM maps!)
+    // 45 Real CC0 PBR .a3m Meshes (4 split articulated pairs share parent GPU textures!)
     private lateinit var mdlQuad: PbrAsset
-    private lateinit var mdlStrike: PbrAsset
+    private lateinit var mdlStrikeBody: PbrAsset
+    private lateinit var mdlStrikeRotor: PbrAsset
     private lateinit var mdlVtol: PbrAsset
     private lateinit var mdlFixedWing: PbrAsset
     private lateinit var mdlStealth: PbrAsset
@@ -85,8 +87,14 @@ class AerostrikeRenderer(
     private lateinit var mdlNaval: PbrAsset
     private lateinit var mdlWarship: PbrAsset
     private lateinit var mdlLand: PbrAsset
+    private lateinit var mdlMbtHull: PbrAsset
+    private lateinit var mdlMbtTurret: PbrAsset
+    private lateinit var mdlJltv: PbrAsset
+    private lateinit var mdlMrap: PbrAsset
+    private lateinit var mdlBuggy: PbrAsset
     private lateinit var mdlTruck: PbrAsset
-    private lateinit var mdlAaTurret: PbrAsset
+    private lateinit var mdlAaBase: PbrAsset
+    private lateinit var mdlAaHead: PbrAsset
     private lateinit var mdlRadar: PbrAsset
     private lateinit var mdlLighthouse: PbrAsset
     private lateinit var mdlHangar: PbrAsset
@@ -94,6 +102,22 @@ class AerostrikeRenderer(
     private lateinit var mdlBldgSky: PbrAsset
     private lateinit var mdlBldgOffice: PbrAsset
     private lateinit var mdlBldgApt: PbrAsset
+    private lateinit var mdlBldgGlassTwr: PbrAsset
+    private lateinit var mdlBldgModSky: PbrAsset
+    private lateinit var mdlBldgComm: PbrAsset
+    private lateinit var mdlWarehouse: PbrAsset
+    private lateinit var mdlCtrlTwr: PbrAsset
+    private lateinit var mdlBarracks: PbrAsset
+    private lateinit var mdlCheckpt: PbrAsset
+    private lateinit var mdlContainer: PbrAsset
+    private lateinit var mdlCrane: PbrAsset
+    private lateinit var mdlTurbineTower: PbrAsset
+    private lateinit var mdlTurbineBlades: PbrAsset
+    private lateinit var mdlWaterTwr: PbrAsset
+    private lateinit var mdlSolar: PbrAsset
+    private lateinit var mdlGasStn: PbrAsset
+    private lateinit var mdlLamp: PbrAsset
+    private lateinit var mdlBarrier: PbrAsset
     private lateinit var mdlPine: PbrAsset
     private lateinit var mdlPalm: PbrAsset
     private lateinit var mdlRockGran: PbrAsset
@@ -121,8 +145,9 @@ class AerostrikeRenderer(
     private var skyStorm = 0
     private var skyNight = 0
 
-    // Existing utility textures & VFX sprites
+    // Utility textures & VFX sprites
     private var texHelipad = 0
+    private var texWheelHub = 0
     private var texWaterN = 0
     private var texSmokePuff = 0
     private var texFirePuff = 0
@@ -181,18 +206,20 @@ class AerostrikeRenderer(
         lineShader = ShaderProgram(Shaders.LINE_VERT, Shaders.LINE_FRAG, "line")
         postShader = ShaderProgram(Shaders.POST_VERT, Shaders.POST_FRAG, "post")
 
-        waterMesh = MeshBuilder.buildWaterPlane(1350f, 96)
+        waterMesh = MeshBuilder.buildWaterPlane(2200f, 112)
         cubeMesh = MeshBuilder.buildUnitCube(false)
         cubeBottomMesh = MeshBuilder.buildUnitCube(true)
         cylMesh = MeshBuilder.buildCylinder(16, true)
+        wheelMesh = MeshBuilder.buildCylinder(18, false)
         gateMesh = MeshBuilder.buildGateRing(1f, 0.085f, 24, 8)
         boulderMesh = MeshBuilder.buildOctahedron()
         skyMesh = MeshBuilder.buildSkyCube()
         quadVao = MeshBuilder.buildFullscreenQuadVao()
 
-        // Load all 22 real CC0 PBR .a3m models
+        // Load all 45 real CC0 PBR .a3m meshes (shared textures on split moving pairs!)
         mdlQuad = AssetGlLoader.loadPbrModel(context, "drone_quad")
-        mdlStrike = AssetGlLoader.loadPbrModel(context, "drone_strike")
+        mdlStrikeBody = AssetGlLoader.loadPbrModelShared(context, "drone_strike_body", "drone_strike")
+        mdlStrikeRotor = mdlStrikeBody.copy(mesh = AssetGlLoader.loadA3mMesh(context, "models/drone_strike_rotor.a3m"))
         mdlVtol = AssetGlLoader.loadPbrModel(context, "drone_vtol")
         mdlFixedWing = AssetGlLoader.loadPbrModel(context, "drone_fixedwing")
         mdlStealth = AssetGlLoader.loadPbrModel(context, "drone_stealth")
@@ -200,8 +227,14 @@ class AerostrikeRenderer(
         mdlNaval = AssetGlLoader.loadPbrModel(context, "drone_naval")
         mdlWarship = AssetGlLoader.loadPbrModel(context, "prop_warship")
         mdlLand = AssetGlLoader.loadPbrModel(context, "drone_land")
+        mdlMbtHull = AssetGlLoader.loadPbrModelShared(context, "mbt_hull", "mbt_tank")
+        mdlMbtTurret = mdlMbtHull.copy(mesh = AssetGlLoader.loadA3mMesh(context, "models/mbt_turret.a3m"))
+        mdlJltv = AssetGlLoader.loadPbrModel(context, "drone_jltv")
+        mdlMrap = AssetGlLoader.loadPbrModel(context, "drone_mrap")
+        mdlBuggy = AssetGlLoader.loadPbrModel(context, "drone_buggy")
         mdlTruck = AssetGlLoader.loadPbrModel(context, "prop_truck")
-        mdlAaTurret = AssetGlLoader.loadPbrModel(context, "prop_aa_turret")
+        mdlAaBase = AssetGlLoader.loadPbrModelShared(context, "prop_aa_base", "prop_aa_turret")
+        mdlAaHead = mdlAaBase.copy(mesh = AssetGlLoader.loadA3mMesh(context, "models/prop_aa_head.a3m"))
         mdlRadar = AssetGlLoader.loadPbrModel(context, "prop_radar")
         mdlLighthouse = AssetGlLoader.loadPbrModel(context, "prop_lighthouse")
         mdlHangar = AssetGlLoader.loadPbrModel(context, "prop_hangar")
@@ -209,6 +242,22 @@ class AerostrikeRenderer(
         mdlBldgSky = AssetGlLoader.loadPbrModel(context, "bldg_sky")
         mdlBldgOffice = AssetGlLoader.loadPbrModel(context, "bldg_office")
         mdlBldgApt = AssetGlLoader.loadPbrModel(context, "bldg_apt")
+        mdlBldgGlassTwr = AssetGlLoader.loadPbrModel(context, "bldg_glass_twr")
+        mdlBldgModSky = AssetGlLoader.loadPbrModel(context, "bldg_mod_sky")
+        mdlBldgComm = AssetGlLoader.loadPbrModel(context, "bldg_comm")
+        mdlWarehouse = AssetGlLoader.loadPbrModel(context, "prop_warehouse")
+        mdlCtrlTwr = AssetGlLoader.loadPbrModel(context, "prop_ctrl_twr")
+        mdlBarracks = AssetGlLoader.loadPbrModel(context, "prop_barracks")
+        mdlCheckpt = AssetGlLoader.loadPbrModel(context, "prop_checkpt")
+        mdlContainer = AssetGlLoader.loadPbrModel(context, "prop_container")
+        mdlCrane = AssetGlLoader.loadPbrModel(context, "prop_crane")
+        mdlTurbineTower = AssetGlLoader.loadPbrModelShared(context, "prop_turbine_tower", "prop_turbine")
+        mdlTurbineBlades = mdlTurbineTower.copy(mesh = AssetGlLoader.loadA3mMesh(context, "models/prop_turbine_blades.a3m"))
+        mdlWaterTwr = AssetGlLoader.loadPbrModel(context, "prop_water_twr")
+        mdlSolar = AssetGlLoader.loadPbrModel(context, "prop_solar")
+        mdlGasStn = AssetGlLoader.loadPbrModel(context, "prop_gas_stn")
+        mdlLamp = AssetGlLoader.loadPbrModel(context, "prop_lamp")
+        mdlBarrier = AssetGlLoader.loadPbrModel(context, "prop_barrier")
         mdlPine = AssetGlLoader.loadPbrModel(context, "prop_pine")
         mdlPalm = AssetGlLoader.loadPbrModel(context, "prop_palm")
         mdlRockGran = AssetGlLoader.loadPbrModel(context, "prop_rock_gran")
@@ -261,6 +310,7 @@ class AerostrikeRenderer(
         skyNight = AssetGlLoader.loadEquirectSky(context, "textures/sky_night.jpg")
 
         texHelipad = AssetGlLoader.loadTexture(context, "textures/helipad.jpg", repeat = false)
+        texWheelHub = AssetGlLoader.loadTexture(context, "textures/wheel_hub.jpg", repeat = false)
         texWaterN = AssetGlLoader.loadTexture(context, "textures/water_n.png")
         texSmokePuff = AssetGlLoader.loadTexture(context, "textures/smoke_puff.png", repeat = false)
         texFirePuff = AssetGlLoader.loadTexture(context, "textures/fire_puff.png", repeat = false)
@@ -296,7 +346,7 @@ class AerostrikeRenderer(
 
         if (loadedWorldRev != engine.worldRevision) {
             terrainMesh?.release()
-            terrainMesh = MeshBuilder.buildTerrain(engine.world, 118)
+            terrainMesh = MeshBuilder.buildTerrain(engine.world, 148)
             loadedWorldRev = engine.worldRevision
             smoothCamPos = snap.dronePos + Vec3(0f, 5f, 14f)
             smoothCamLook = snap.dronePos
@@ -514,23 +564,103 @@ class AerostrikeRenderer(
         asset.mesh.draw()
     }
 
+    private fun drawSolidPart(mesh: GlMesh, modelMat: FloatArray, r: Float, g: Float, b: Float, a: Float = 1f, metal: Float = 0.65f, rough: Float = 0.35f, emissive: Float = 0f) {
+        litShader.setInt("uTexMode", 0)
+        litShader.setMat4("uModel", modelMat)
+        litShader.setFloat("uMetallic", metal)
+        litShader.setFloat("uRoughness", rough)
+        litShader.setFloat("uEmissive", emissive)
+        litShader.setVec4("uColor", r, g, b, a)
+        mesh.draw()
+    }
+
+    private fun drawWheel(parentPos: Vec3, parentRot: Quat, lx: Float, ly: Float, lz: Float, radius: Float, width: Float, spinRad: Float, steerRad: Float) {
+        val wp = parentPos + parentRot.rotate(Vec3(lx, ly, lz))
+        // Rz(90°) aligns cylinder caps outward along ±X; Rx(-spinRad) rolls forward toward -Z; Ry(steerRad) steers front axle!
+        val wRot = parentRot *
+            Quat.fromAxisAngle(Vec3.UP, steerRad) *
+            Quat.fromAxisAngle(Vec3.RIGHT, -spinRad) *
+            Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f)
+        Mat4.trs(mModel, wp, wRot, Vec3(radius * 2f, width, radius * 2f))
+        bindTex(2, texWheelHub)
+        litShader.setInt("uTexMode", 4)
+        litShader.setMat4("uModel", mModel)
+        litShader.setFloat("uMetallic", 0.35f)
+        litShader.setFloat("uRoughness", 0.62f)
+        litShader.setFloat("uEmissive", 0f)
+        litShader.setVec4("uColor", 1f, 1f, 1f, 1f)
+        wheelMesh.draw()
+    }
+
+    private fun drawRwsTurret(parentPos: Vec3, parentRot: Quat, lx: Float, ly: Float, lz: Float, yawOffset: Float, pitchRad: Float, recoil: Float, flash: Float) {
+        val baseP = parentPos + parentRot.rotate(Vec3(lx, ly, lz))
+        val turRot = parentRot * Quat.fromAxisAngle(Vec3.UP, yawOffset)
+        Mat4.trs(mModel, baseP + turRot.rotate(Vec3(0f, 0.14f, 0f)), turRot, Vec3(0.72f, 0.28f, 0.86f))
+        drawSolidPart(cubeMesh, mModel, 0.26f, 0.28f, 0.25f, metal = 0.72f, rough = 0.42f)
+        val gunRot = turRot * Quat.fromAxisAngle(Vec3.RIGHT, pitchRad)
+        val recOff = recoil * 0.28f
+        Mat4.trs(mModel, baseP + gunRot.rotate(Vec3(0f, 0.18f, -0.78f + recOff)), gunRot, Vec3(0.11f, 0.11f, 1.38f))
+        drawSolidPart(cubeMesh, mModel, 0.18f, 0.19f, 0.20f, metal = 0.85f, rough = 0.28f)
+        if (flash > 0.08f) {
+            Mat4.trs(mModel, baseP + gunRot.rotate(Vec3(0f, 0.18f, -1.55f + recOff)), gunRot, Vec3(0.45f * flash, 0.45f * flash, 0.85f * flash))
+            drawSolidPart(boulderMesh, mModel, 1f, 0.84f, 0.35f, a = 0.9f, emissive = 2.6f)
+        }
+    }
+
+    private fun drawVehicleLights(pos: Vec3, rot: Quat, halfW: Float, frontZ: Float, rearZ: Float, yFront: Float, yRear: Float, nightFactor: Float, braking: Boolean, strobeBar: Boolean = false, timeSec: Float = 0f) {
+        val headEm = 0.25f + nightFactor * 2.2f
+        val tailEm = if (braking) 2.4f else (0.18f + nightFactor * 0.9f)
+        for (sx in floatArrayOf(-halfW, halfW)) {
+            Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, yFront, frontZ)), rot, Vec3(0.28f, 0.14f, 0.08f))
+            drawSolidPart(cubeMesh, mModel, 1.0f, 0.96f, 0.82f, emissive = headEm)
+            Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, yRear, rearZ)), rot, Vec3(0.28f, 0.14f, 0.08f))
+            drawSolidPart(cubeMesh, mModel, 1.0f, 0.14f, 0.10f, emissive = tailEm)
+        }
+        if (strobeBar) {
+            val leftOn = sin(timeSec * 12f) > 0f
+            Mat4.trs(mModel, pos + rot.rotate(Vec3(-0.35f, yFront + 2.0f, -0.45f)), rot, Vec3(0.42f, 0.14f, 0.18f))
+            drawSolidPart(cubeMesh, mModel, 0.18f, 0.45f, 1.0f, emissive = if (leftOn) 2.4f else 0.15f)
+            Mat4.trs(mModel, pos + rot.rotate(Vec3(0.35f, yFront + 2.0f, -0.45f)), rot, Vec3(0.42f, 0.14f, 0.18f))
+            drawSolidPart(cubeMesh, mModel, 1.0f, 0.16f, 0.14f, emissive = if (!leftOn) 2.4f else 0.15f)
+        }
+    }
+
+    private fun drawSpinningProp(hubPos: Vec3, hubRot: Quat, blades: Int, length: Float, width: Float, spinRad: Float, discAlpha: Float = 0.14f) {
+        for (i in 0 until blades) {
+            val bRot = hubRot * Quat.fromAxisAngle(Vec3.UP, spinRad + i * (Math.PI.toFloat() / blades))
+            Mat4.trs(mModel, hubPos, bRot, Vec3(length, 0.025f, width))
+            drawSolidPart(cubeMesh, mModel, 0.12f, 0.13f, 0.15f, metal = 0.7f, rough = 0.35f)
+        }
+        if (discAlpha > 0.01f) {
+            GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            Mat4.trs(mModel, hubPos, hubRot, Vec3(length, 0.012f, length))
+            drawSolidPart(wheelMesh, mModel, 0.78f, 0.84f, 0.90f, a = discAlpha, emissive = 0.05f)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
+    }
+
     private fun playerPbrAsset(af: AirframeType): PbrAsset = when (af) {
         AirframeType.RECON_QUAD -> mdlQuad
-        AirframeType.STRIKE_HEX -> mdlStrike
+        AirframeType.STRIKE_HEX -> mdlStrikeBody
         AirframeType.VTOL_OSPREY -> mdlVtol
         AirframeType.FIXED_REAPER -> mdlFixedWing
         AirframeType.NAVAL_CORSAIR -> mdlNaval
         AirframeType.LAND_BADGER -> mdlLand
+        AirframeType.LAND_TITAN -> mdlMbtHull
+        AirframeType.LAND_VIPER -> mdlJltv
+        AirframeType.LAND_BASTION -> mdlMrap
+        AirframeType.LAND_NOMAD -> mdlBuggy
     }
 
     private fun npcPbrAsset(type: NpcType, faction: Faction): PbrAsset = when (type) {
-        NpcType.AA_TURRET -> mdlAaTurret
+        NpcType.AA_TURRET -> mdlAaBase
         NpcType.RADAR_SITE -> mdlRadar
         NpcType.CONVOY_TRUCK -> mdlTruck
+        NpcType.ENEMY_TANK -> mdlMbtHull
         NpcType.PATROL_BOAT -> mdlWarship
         NpcType.INTERCEPT_DRONE -> mdlStealth
         NpcType.WINGMAN -> mdlFighter
-        NpcType.TARGET_BUOY -> mdlAaTurret
+        NpcType.TARGET_BUOY -> mdlAaBase
     }
 
     private fun updateCamera(snap: RenderSnapshot, dt: Float) {
@@ -544,32 +674,42 @@ class AerostrikeRenderer(
         val sy = if (shakeAmp > 0.01f) (rng.nextFloat() - 0.5f) * shakeAmp else 0f
 
         if (engine.hangarPreview) {
-            val orbitR = when (snap.airframe.category) {
-                PlatformCategory.FIXED_WING -> 10.2f
-                PlatformCategory.NAVAL_USV -> 11.4f
-                PlatformCategory.LAND_UGV -> 7.8f
-                PlatformCategory.VTOL -> 8.2f
-                PlatformCategory.MULTIROTOR -> if (snap.airframe == AirframeType.STRIKE_HEX) 7.4f else 4.6f
+            val orbitR = when (snap.airframe) {
+                AirframeType.FIXED_REAPER -> 10.2f
+                AirframeType.NAVAL_CORSAIR -> 11.4f
+                AirframeType.LAND_TITAN -> 10.4f
+                AirframeType.LAND_BASTION -> 9.6f
+                AirframeType.LAND_BADGER -> 8.6f
+                AirframeType.LAND_VIPER -> 7.6f
+                AirframeType.LAND_NOMAD -> 6.8f
+                AirframeType.VTOL_OSPREY -> 8.4f
+                AirframeType.STRIKE_HEX -> 7.6f
+                AirframeType.RECON_QUAD -> 4.6f
             }
-            val ang = snap.timeSec * 0.28f
-            val liftY = if (snap.airframe.category == PlatformCategory.NAVAL_USV || snap.airframe.category == PlatformCategory.LAND_UGV) 1.3f else 0.1f
-            camPos = snap.dronePos + Vec3(cos(ang) * orbitR, orbitR * 0.36f + liftY * 0.5f, sin(ang) * orbitR)
+            val ang = snap.timeSec * 0.30f
+            val liftY = if (snap.airframe.category == PlatformCategory.NAVAL_USV || snap.airframe.category == PlatformCategory.LAND_UGV) 1.55f else 0.1f
+            camPos = snap.dronePos + Vec3(cos(ang) * orbitR, orbitR * 0.34f + liftY * 0.45f, sin(ang) * orbitR)
             Mat4.lookAt(mView, camPos, snap.dronePos + Vec3(0f, liftY, 0f), Vec3.UP)
         } else when (snap.cameraMode) {
             CameraMode.CHASE -> {
                 val isSurface = snap.airframe.category == PlatformCategory.NAVAL_USV || snap.airframe.category == PlatformCategory.LAND_UGV
                 val yawOnly = snap.droneRot.toYawPitchRoll().x + (if (isSurface) snap.turretYawOffsetRad * 0.7f else 0f)
                 val fwd = Quat.fromAxisAngle(Vec3.UP, yawOnly).rotate(Vec3.FORWARD)
-                val distBack = when (snap.airframe.category) {
-                    PlatformCategory.FIXED_WING -> 12.2f
-                    PlatformCategory.NAVAL_USV -> 14.0f
-                    PlatformCategory.LAND_UGV -> 10.0f
-                    PlatformCategory.VTOL -> 10.4f
-                    PlatformCategory.MULTIROTOR -> if (snap.airframe == AirframeType.STRIKE_HEX) 8.6f else 5.8f
+                val distBack = when (snap.airframe) {
+                    AirframeType.FIXED_REAPER -> 12.2f
+                    AirframeType.NAVAL_CORSAIR -> 14.0f
+                    AirframeType.LAND_TITAN -> 12.2f
+                    AirframeType.LAND_BASTION -> 11.2f
+                    AirframeType.LAND_BADGER -> 10.0f
+                    AirframeType.LAND_VIPER -> 9.0f
+                    AirframeType.LAND_NOMAD -> 8.2f
+                    AirframeType.VTOL_OSPREY -> 10.4f
+                    AirframeType.STRIKE_HEX -> 8.8f
+                    AirframeType.RECON_QUAD -> 5.8f
                 }
-                val heightUp = if (snap.airframe.category == PlatformCategory.LAND_UGV) 4.4f else 3.4f
+                val heightUp = if (snap.airframe == AirframeType.LAND_TITAN) 5.2f else if (snap.airframe.category == PlatformCategory.LAND_UGV) 4.4f else 3.4f
                 val targetPos = snap.dronePos - fwd * distBack + Vec3(0f, heightUp, 0f)
-                val targetLook = snap.dronePos + fwd * 14f + Vec3(0f, if (isSurface) 1.2f else -0.8f, 0f)
+                val targetLook = snap.dronePos + fwd * 14f + Vec3(0f, if (isSurface) 1.5f else -0.8f, 0f)
                 val alpha = (dt * 7.8f).coerceIn(0f, 1f)
                 smoothCamPos = smoothCamPos.lerp(targetPos, alpha)
                 smoothCamLook = smoothCamLook.lerp(targetLook, alpha)
@@ -581,13 +721,13 @@ class AerostrikeRenderer(
             CameraMode.FPV -> {
                 val camRot = snap.droneRot * Quat.fromAxisAngle(Vec3.UP, snap.turretYawOffsetRad)
                 val camFwd = camRot.rotate(Vec3(0f, -0.05f, -1f)).normalized()
-                camPos = snap.dronePos + camRot.rotate(Vec3(0f, if (snap.onSurface) 2.2f else 0.1f, -0.8f)) + Vec3(sx * 0.4f, sy * 0.4f, 0f)
+                camPos = snap.dronePos + camRot.rotate(Vec3(0f, if (snap.onSurface) 2.5f else 0.1f, -0.8f)) + Vec3(sx * 0.4f, sy * 0.4f, 0f)
                 Mat4.lookAt(mView, camPos, camPos + camFwd * 25f, camRot.rotate(Vec3.UP))
             }
             CameraMode.PAYLOAD -> {
                 val yawOnly = snap.droneRot.toYawPitchRoll().x + snap.turretYawOffsetRad
                 val fwd = Quat.fromAxisAngle(Vec3.UP, yawOnly).rotate(Vec3.FORWARD)
-                camPos = snap.dronePos + Vec3(0f, if (snap.onSurface) 7.0f else -0.6f, 0f)
+                camPos = snap.dronePos + Vec3(0f, if (snap.onSurface) 7.5f else -0.6f, 0f)
                 Mat4.lookAt(mView, camPos, snap.dronePos + fwd * 22f + Vec3(0f, -55f, 0f), fwd)
             }
         }
@@ -596,8 +736,8 @@ class AerostrikeRenderer(
     }
 
     private fun drawWorldBoxesAndProps(snap: RenderSnapshot) {
-        val drawDistSq = (engine.settings.viewDistanceM * 1.15f).let { it * it }
-        val heroBldgDistSq = 460f * 460f
+        val drawDistSq = (engine.settings.viewDistanceM * 1.18f).let { it * it }
+        val heroBldgDistSq = 560f * 560f
         litShader.setFloat("uEmissive", 0f)
         litShader.setFloat("uThermalHeat", 0.22f)
 
@@ -611,7 +751,7 @@ class AerostrikeRenderer(
             cubeBottomMesh.draw()
         }
 
-        // Real CC0 Architectural Buildings, Lighthouse, Hangar & Bunkers!
+        // All 6 CC0 Skyscraper/Building Styles + Harbor Cranes, Control Towers, Warehouses, Barracks, Checkpoints, Gas Stations & Water Towers!
         for (b in engine.world.boxes) {
             val dx = b.cx - camPos.x; val dz = b.cz - camPos.z
             val dSq = dx * dx + dz * dz
@@ -622,9 +762,38 @@ class AerostrikeRenderer(
                     drawPbr(mdlLighthouse, mModel, thermalHeat = 0.26f)
                     val pulse = 0.7f + 0.4f * sin(snap.timeSec * 3.5f)
                     Mat4.translateScale(mModel, Vec3(b.cx, b.topY - 4.2f, b.cz), Vec3(3.0f, 3.0f, 3.0f))
-                    litShader.setMat4("uModel", mModel); litShader.setInt("uTexMode", 0)
-                    litShader.setFloat("uEmissive", 1.35f + pulse * 0.5f); litShader.setVec4("uColor", 1.0f, 0.90f, 0.58f, 1f)
-                    boulderMesh.draw(); litShader.setFloat("uEmissive", 0f)
+                    drawSolidPart(boulderMesh, mModel, 1.0f, 0.90f, 0.58f, emissive = 1.35f + pulse * 0.5f)
+                }
+                PropKind.CONTROL_TOWER -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3(1f, b.height / 34f, 1f))
+                    drawPbr(mdlCtrlTwr, mModel, thermalHeat = 0.28f)
+                    val blink = if (sin(snap.timeSec * 3.2f) > 0.2f) 2.2f else 0.2f
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.topY + 0.6f, b.cz), Vec3(1.4f, 1.4f, 1.4f))
+                    drawSolidPart(boulderMesh, mModel, 1.0f, 0.22f, 0.14f, emissive = blink)
+                }
+                PropKind.WAREHOUSE -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3((b.halfX * 2f) / 25.87f, b.height / 11.04f, (b.halfZ * 2f) / 19f))
+                    drawPbr(mdlWarehouse, mModel, thermalHeat = 0.26f)
+                }
+                PropKind.BARRACKS -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3((b.halfX * 2f) / 27.02f, b.height / 11.99f, (b.halfZ * 2f) / 14f))
+                    drawPbr(mdlBarracks, mModel, thermalHeat = 0.30f)
+                }
+                PropKind.CHECKPOINT -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3((b.halfX * 2f) / 14f, b.height / 8.32f, (b.halfZ * 2f) / 15f))
+                    drawPbr(mdlCheckpt, mModel, thermalHeat = 0.28f)
+                }
+                PropKind.PORT_CRANE -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3(1f, b.height / 34f, 1f))
+                    drawPbr(mdlCrane, mModel, thermalHeat = 0.24f)
+                }
+                PropKind.WATER_TOWER -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3(1f, b.height / 22f, 1f))
+                    drawPbr(mdlWaterTwr, mModel, thermalHeat = 0.22f)
+                }
+                PropKind.GAS_STATION -> {
+                    Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3((b.halfX * 2f) / 20.73f, b.height / 7.24f, (b.halfZ * 2f) / 18f))
+                    drawPbr(mdlGasStn, mModel, thermalHeat = 0.28f)
                 }
                 PropKind.HANGAR_DEPOT -> {
                     val s = max(b.halfX * 2f, b.halfZ * 2f) / 28f
@@ -639,10 +808,13 @@ class AerostrikeRenderer(
                 PropKind.BUILDING_GLASS, PropKind.BUILDING_CONCRETE -> {
                     Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3(b.halfX * 2f, b.height, b.halfZ * 2f))
                     if (dSq < heroBldgDistSq) {
-                        val bldg = when (b.id % 3) {
+                        val bldg = when (b.id % 6) {
                             0 -> mdlBldgSky
                             1 -> mdlBldgOffice
-                            else -> mdlBldgApt
+                            2 -> mdlBldgApt
+                            3 -> mdlBldgGlassTwr
+                            4 -> mdlBldgModSky
+                            else -> mdlBldgComm
                         }
                         drawPbr(bldg, mModel, thermalHeat = 0.25f)
                     } else {
@@ -670,23 +842,55 @@ class AerostrikeRenderer(
                     litShader.setVec4("uColor", 0.80f, 0.78f, 0.74f, 1f)
                     cubeBottomMesh.draw()
                     if (b.kind == PropKind.RADIO_TOWER) {
-                        val blink = if (sin(snap.timeSec * 4f) > 0f) 1.5f else 0.2f
+                        val blink = if (sin(snap.timeSec * 4f) > 0f) 1.8f else 0.2f
                         Mat4.translateScale(mModel, Vec3(b.cx, b.topY + 0.5f, b.cz), Vec3(1.6f, 1.6f, 1.6f))
-                        litShader.setMat4("uModel", mModel); litShader.setInt("uTexMode", 0)
-                        litShader.setFloat("uEmissive", blink); litShader.setVec4("uColor", 1.0f, 0.18f, 0.14f, 1f)
-                        boulderMesh.draw(); litShader.setFloat("uEmissive", 0f)
+                        drawSolidPart(boulderMesh, mModel, 1.0f, 0.18f, 0.14f, emissive = blink)
                     }
                 }
             }
         }
 
-        // Real CC0 Pine Trees, Coconut Palms & Granite/Desert Rock Formations (Zero diamond octahedrons!)
-        val propDistSq = 680f * 680f
+        // Scenery Props: Animated Wind Turbines, Solar Arrays, Containers, Street Lamps, Barriers, Trees & Rocks
+        val propDistSq = 980f * 980f
         val isDesert = engine.world.biome == BiomeType.DESERT
+        val windSpd = (0.4f + snap.windAtDrone.length() * 0.16f).coerceIn(0.6f, 3.2f)
         for (p in engine.world.props) {
             val dx = p.x - camPos.x; val dz = p.z - camPos.z
             if (dx * dx + dz * dz > propDistSq) continue
             when (p.kind) {
+                PropKind.WIND_TURBINE -> {
+                    val tRot = Quat.fromAxisAngle(Vec3.UP, p.rotY)
+                    Mat4.trs(mModel, Vec3(p.x, p.y, p.z), tRot, Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlTurbineTower, mModel, thermalHeat = 0.20f)
+                    // Real CC0 3-blade rotor spinning smoothly around hub (0, 30.33, -2.35) on local Z!
+                    val hubWorld = Vec3(p.x, p.y, p.z) + tRot.rotate(Vec3(0f, 30.33f * p.scale, -2.35f * p.scale))
+                    val bladeRot = tRot * Quat.fromAxisAngle(Vec3.FORWARD, snap.timeSec * windSpd + p.x * 0.1f)
+                    Mat4.trs(mModel, hubWorld, bladeRot, Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlTurbineBlades, mModel, thermalHeat = 0.18f)
+                }
+                PropKind.CONTAINER -> {
+                    Mat4.trs(mModel, Vec3(p.x, p.y, p.z), Quat.fromAxisAngle(Vec3.UP, p.rotY), Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlContainer, mModel, thermalHeat = 0.22f)
+                }
+                PropKind.SOLAR_PANEL -> {
+                    Mat4.trs(mModel, Vec3(p.x, p.y, p.z), Quat.fromAxisAngle(Vec3.UP, p.rotY), Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlSolar, mModel, thermalHeat = 0.26f)
+                }
+                PropKind.STREET_LAMP -> {
+                    val lRot = Quat.fromAxisAngle(Vec3.UP, p.rotY)
+                    Mat4.trs(mModel, Vec3(p.x, p.y, p.z), lRot, Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlLamp, mModel, thermalHeat = 0.18f)
+                    if (snap.atmosphere.nightFactor > 0.2f) {
+                        for (sx in floatArrayOf(-2.2f, 2.2f)) {
+                            Mat4.trs(mModel, Vec3(p.x, p.y + 9.0f, p.z) + lRot.rotate(Vec3(sx, 0f, 0f)), lRot, Vec3(0.65f, 0.35f, 0.65f))
+                            drawSolidPart(boulderMesh, mModel, 1.0f, 0.84f, 0.52f, emissive = 1.9f * snap.atmosphere.nightFactor)
+                        }
+                    }
+                }
+                PropKind.BARRIER -> {
+                    Mat4.trs(mModel, Vec3(p.x, p.y, p.z), Quat.fromAxisAngle(Vec3.UP, p.rotY), Vec3(p.scale, p.scale, p.scale))
+                    drawPbr(mdlBarrier, mModel, thermalHeat = 0.20f)
+                }
                 PropKind.PINE_TREE -> {
                     Mat4.trs(mModel, Vec3(p.x, p.y - 0.3f, p.z), Quat.fromAxisAngle(Vec3.UP, p.rotY), Vec3(p.scale, p.scale, p.scale))
                     drawPbr(mdlPine, mModel, thermalHeat = 0.18f)
@@ -726,39 +930,78 @@ class AerostrikeRenderer(
     }
 
     private fun drawNpcs(snap: RenderSnapshot) {
+        val night = snap.atmosphere.nightFactor
         for (u in snap.units) {
             when (u.type) {
                 NpcType.AA_TURRET -> {
-                    Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.turretYawRad), Vec3(1f, 1f, 1f))
-                    val em = if (u.isLocking || u.isEngaging) 0.32f else 0f
-                    drawPbr(mdlAaTurret, mModel, thermalHeat = 0.94f, emissive = em, tintR = if (u.isEngaging) 1.2f else 1f)
+                    // Planted armored base + independent rotating CC0 turret head around (0.10, 1.32, 0.91)!
+                    Mat4.trs(mModel, u.pos, Quat.IDENTITY, Vec3(1f, 1f, 1f))
+                    drawPbr(mdlAaBase, mModel, thermalHeat = 0.86f)
+                    val headRot = Quat.fromAxisAngle(Vec3.UP, u.turretYawRad)
+                    val rec = u.gunRecoil * 0.28f
+                    val headPos = u.pos + Vec3(0.10f, 1.32f, 0.91f) + headRot.rotate(Vec3(0f, 0f, rec))
+                    Mat4.trs(mModel, headPos, headRot, Vec3(1f, 1f, 1f))
+                    val em = if (u.isLocking || u.isEngaging) 0.35f else 0f
+                    drawPbr(mdlAaHead, mModel, thermalHeat = 0.96f, emissive = em, tintR = if (u.isEngaging) 1.25f else 1f)
                 }
                 NpcType.RADAR_SITE -> {
                     Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.turretYawRad), Vec3(1f, 1f, 1f))
                     drawPbr(mdlRadar, mModel, thermalHeat = 0.90f)
                 }
                 NpcType.CONVOY_TRUCK -> {
-                    Mat4.trs(mModel, u.pos - Vec3(0f, 1.2f, 0f), Quat.fromAxisAngle(Vec3.UP, u.yawRad), Vec3(1f, 1f, 1f))
+                    val base = u.pos - Vec3(0f, 1.2f, 0f)
+                    val rot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
+                    Mat4.trs(mModel, base, rot, Vec3(1f, 1f, 1f))
                     drawPbr(mdlTruck, mModel, thermalHeat = 0.86f)
+                    for (sx in floatArrayOf(-1.18f, 1.18f)) {
+                        for (sz in floatArrayOf(-2.05f, 0.85f, 2.10f)) {
+                            drawWheel(base, rot, sx, 0.52f, sz, 0.52f, 0.38f, u.wheelSpinRad, 0f)
+                        }
+                    }
+                    drawVehicleLights(base, rot, 0.88f, -3.52f, 3.52f, 1.15f, 1.0f, night, false)
+                }
+                NpcType.ENEMY_TANK -> {
+                    val base = u.pos - Vec3(0f, 1.2f, 0f)
+                    val hullRot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
+                    Mat4.trs(mModel, base, hullRot, Vec3(1f, 1f, 1f))
+                    drawPbr(mdlMbtHull, mModel, thermalHeat = 0.92f)
+                    val turRot = Quat.fromAxisAngle(Vec3.UP, u.turretYawRad)
+                    val turPos = base + hullRot.rotate(Vec3(-0.02f, 2.82f, -0.42f)) + turRot.rotate(Vec3(0f, 0f, u.gunRecoil * 0.42f))
+                    Mat4.trs(mModel, turPos, turRot, Vec3(1f, 1f, 1f))
+                    drawPbr(mdlMbtTurret, mModel, thermalHeat = 0.96f, emissive = if (u.isEngaging) 0.25f else 0f)
+                    for (sx in floatArrayOf(-1.58f, 1.58f)) {
+                        for (sz in floatArrayOf(-2.0f, -1.0f, 0f, 1.0f, 2.0f)) {
+                            drawWheel(base, hullRot, sx, 0.48f, sz, 0.48f, 0.34f, u.wheelSpinRad, 0f)
+                        }
+                    }
                 }
                 NpcType.PATROL_BOAT -> {
-                    Mat4.trs(mModel, u.pos - Vec3(0f, 0.9f, 0f), Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, 0f), Vec3(1f, 1f, 1f))
+                    val base = u.pos - Vec3(0f, 0.9f, 0f)
+                    val rot = Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, 0f)
+                    Mat4.trs(mModel, base, rot, Vec3(1f, 1f, 1f))
                     drawPbr(mdlWarship, mModel, thermalHeat = 0.90f)
+                    // Spinning marine radar bar on mast
+                    val rRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.timeSec * 3.8f + u.id)
+                    Mat4.trs(mModel, base + rot.rotate(Vec3(0f, 6.8f, -0.4f)), rRot, Vec3(3.4f, 0.24f, 0.36f))
+                    drawSolidPart(cubeMesh, mModel, 0.85f, 0.88f, 0.92f)
                 }
                 NpcType.INTERCEPT_DRONE -> {
-                    Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.yawRad), Vec3(1f, 1f, 1f))
+                    val rot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
+                    Mat4.trs(mModel, u.pos, rot, Vec3(1f, 1f, 1f))
                     drawPbr(mdlStealth, mModel, thermalHeat = 0.96f, emissive = 0.08f)
+                    Mat4.trs(mModel, u.pos + rot.rotate(Vec3(0f, 0f, 2.75f)), rot, Vec3(0.65f, 0.32f, 0.95f))
+                    drawSolidPart(boulderMesh, mModel, 1f, 0.48f, 0.18f, emissive = 1.8f)
                 }
                 NpcType.WINGMAN -> {
-                    Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.yawRad), Vec3(1f, 1f, 1f))
+                    val rot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
+                    Mat4.trs(mModel, u.pos, rot, Vec3(1f, 1f, 1f))
                     drawPbr(mdlFighter, mModel, thermalHeat = 0.82f)
+                    Mat4.trs(mModel, u.pos + rot.rotate(Vec3(0f, 0f, 2.8f)), rot, Vec3(0.62f, 0.32f, 0.9f))
+                    drawSolidPart(boulderMesh, mModel, 0.35f, 0.78f, 1f, emissive = 1.6f)
                 }
                 NpcType.TARGET_BUOY -> {
-                    litShader.setInt("uTexMode", 0); litShader.setFloat("uThermalHeat", 0.98f)
                     Mat4.translateScale(mModel, u.pos, Vec3(5.6f, 3.2f, 5.6f))
-                    litShader.setMat4("uModel", mModel); litShader.setFloat("uEmissive", 0.85f + 0.35f * sin(snap.timeSec * 4.2f + u.id))
-                    litShader.setVec4("uColor", 0.98f, 0.42f, 0.12f, 1f); cylMesh.draw()
-                    litShader.setFloat("uEmissive", 0f)
+                    drawSolidPart(cylMesh, mModel, 0.98f, 0.42f, 0.12f, emissive = 0.85f + 0.35f * sin(snap.timeSec * 4.2f + u.id))
                 }
             }
         }
@@ -778,40 +1021,140 @@ class AerostrikeRenderer(
     private fun drawPlayerPlatform(snap: RenderSnapshot) {
         val pos = snap.dronePos
         val rot = snap.droneRot
+        val night = snap.atmosphere.nightFactor
+        val spin = snap.rotorSpinRad
         Mat4.trs(mModel, pos, rot, Vec3(1f, 1f, 1f))
         drawPbr(playerPbrAsset(snap.airframe), mModel, thermalHeat = 0.88f)
 
-        // Subtle platform-specific dynamic rotors / exhaust glow
-        GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        litShader.setInt("uTexMode", 0)
-        when (snap.airframe.category) {
-            PlatformCategory.MULTIROTOR -> {
-                if (snap.airframe == AirframeType.RECON_QUAD) {
-                    for (a in floatArrayOf(0.785f, 2.356f, -2.356f, -0.785f)) {
-                        val tip = pos + rot.rotate(Vec3(sin(a) * 1.05f, 0.24f, -cos(a) * 0.92f))
-                        Mat4.trs(mModel, tip, rot * Quat.fromAxisAngle(Vec3.UP, rotorSpinAngle), Vec3(0.95f, 0.015f, 0.95f))
-                        litShader.setMat4("uModel", mModel); litShader.setFloat("uEmissive", 0.08f)
-                        litShader.setVec4("uColor", 0.78f, 0.86f, 0.94f, 0.16f); cylMesh.draw()
-                    }
-                } else {
-                    // Attack helicopter overhead rotor blur disc
-                    val hub = pos + rot.rotate(Vec3(0f, 1.0f, 0.2f))
-                    Mat4.trs(mModel, hub, rot * Quat.fromAxisAngle(Vec3.UP, rotorSpinAngle), Vec3(4.2f, 0.02f, 4.2f))
-                    litShader.setMat4("uModel", mModel); litShader.setFloat("uEmissive", 0.06f)
-                    litShader.setVec4("uColor", 0.72f, 0.78f, 0.84f, 0.14f); cylMesh.draw()
+        when (snap.airframe) {
+            AirframeType.RECON_QUAD -> {
+                // 4 precision-aligned solid spinning 2-blade propellers + LED motor strobes!
+                val hubs = arrayOf(
+                    Triple(-0.91f, 0.40f, -0.74f), Triple(0.91f, 0.40f, -0.74f),
+                    Triple(-0.91f, 0.40f, 0.74f), Triple(0.91f, 0.40f, 0.74f)
+                )
+                hubs.forEachIndexed { idx, (hx, hy, hz) ->
+                    val hp = pos + rot.rotate(Vec3(hx, hy, hz))
+                    val dir = if (idx == 0 || idx == 3) 1f else -1f
+                    drawSpinningProp(hp, rot, 2, 1.05f, 0.08f, spin * dir, 0.12f)
+                    val isFront = hz < 0f
+                    Mat4.trs(mModel, hp - rot.rotate(Vec3(0f, 0.12f, 0f)), rot, Vec3(0.11f, 0.08f, 0.11f))
+                    drawSolidPart(boulderMesh, mModel, if (isFront) (if (hx < 0f) 1f else 0.2f) else 1f, if (isFront) (if (hx < 0f) 0.18f else 1f) else 1f, if (isFront) 0.18f else 1f, emissive = if (sin(snap.timeSec * 8f + idx) > -0.2f) 2.2f else 0.2f)
                 }
             }
-            PlatformCategory.FIXED_WING -> {
-                val tailP = pos + rot.rotate(Vec3(0f, 0.1f, 3.0f))
-                Mat4.trs(mModel, tailP, rot * Quat.fromAxisAngle(Vec3.RIGHT, 1.57f), Vec3(1.1f, 0.03f, 1.1f))
-                litShader.setFloat("uEmissive", 0.85f * snap.engineSpool)
-                litShader.setMat4("uModel", mModel); litShader.setVec4("uColor", 0.45f, 0.78f, 1.0f, 0.36f)
-                cylMesh.draw()
+            AirframeType.STRIKE_HEX -> {
+                // Real CC0 main rotor blades spinning on mast (0.00, 1.07, -0.35)!
+                val mainHub = pos + rot.rotate(Vec3(0.00f, 1.07f, -0.35f))
+                Mat4.trs(mModel, mainHub, rot * Quat.fromAxisAngle(Vec3.UP, spin), Vec3(1f, 1f, 1f))
+                drawPbr(mdlStrikeRotor, mModel, thermalHeat = 0.65f)
+                // Spinning tail rotor mounted on tail fin!
+                val tailHub = pos + rot.rotate(Vec3(0.24f, 0.26f, 2.38f))
+                val tailPlane = rot * Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f)
+                drawSpinningProp(tailHub, tailPlane, 2, 0.92f, 0.09f, spin * 1.6f, 0.15f)
             }
-            else -> {}
+            AirframeType.VTOL_OSPREY -> {
+                // Animated tilting twin wingtip nacelles + spinning 3-blade proprotors (0° hover -> 88° cruise)!
+                val tiltRad = snap.nacelleTiltDeg * (Math.PI.toFloat() / 180f)
+                for (sx in floatArrayOf(-1.48f, 1.48f)) {
+                    val podPos = pos + rot.rotate(Vec3(sx, 0.14f, -0.52f))
+                    val nacRot = rot * Quat.fromAxisAngle(Vec3.RIGHT, -tiltRad)
+                    Mat4.trs(mModel, podPos, nacRot, Vec3(0.42f, 1.05f, 0.42f))
+                    drawSolidPart(wheelMesh, mModel, 0.30f, 0.33f, 0.35f, metal = 0.72f, rough = 0.38f)
+                    val propHub = podPos + nacRot.rotate(Vec3(0f, 0.68f, 0f))
+                    drawSpinningProp(propHub, nacRot, 3, 2.35f, 0.12f, spin * (if (sx < 0f) 1f else -1f), 0.16f)
+                }
+            }
+            AirframeType.FIXED_REAPER -> {
+                // Spinning pusher propeller at tail + throttle-scaled jet exhaust flame + nav strobes!
+                val propHub = pos + rot.rotate(Vec3(0f, 0.0f, 3.05f))
+                val propRot = rot * Quat.fromAxisAngle(Vec3.RIGHT, 1.5707963f)
+                drawSpinningProp(propHub, propRot, 3, 1.65f, 0.09f, spin * 1.5f, 0.18f)
+                val jetLen = 0.6f + snap.engineSpool * 1.6f
+                GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(0f, 0.0f, 3.1f + jetLen * 0.45f)), rot, Vec3(0.36f, 0.36f, jetLen))
+                drawSolidPart(boulderMesh, mModel, 0.45f, 0.78f, 1.0f, a = 0.52f, emissive = 1.6f * snap.engineSpool)
+                GLES30.glDisable(GLES30.GL_BLEND)
+                val blink = sin(snap.timeSec * 9f) > 0.6f
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(-3.75f, 0f, 0.2f)), rot, Vec3(0.18f, 0.18f, 0.18f))
+                drawSolidPart(boulderMesh, mModel, 1f, 0.16f, 0.14f, emissive = if (blink) 2.5f else 0.7f)
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(3.75f, 0f, 0.2f)), rot, Vec3(0.18f, 0.18f, 0.18f))
+                drawSolidPart(boulderMesh, mModel, 0.18f, 1f, 0.25f, emissive = if (blink) 2.5f else 0.7f)
+            }
+            AirframeType.NAVAL_CORSAIR -> {
+                // Spinning X-band marine radar + independent bow gun turret + running nav lights!
+                val rRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.timeSec * 4.2f)
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(0f, 3.65f, -0.35f)), rRot, Vec3(1.9f, 0.14f, 0.24f))
+                drawSolidPart(cubeMesh, mModel, 0.88f, 0.90f, 0.92f)
+                drawRwsTurret(pos, rot, 0f, 1.62f, -2.15f, snap.turretYawOffsetRad, snap.gunPitchRad, snap.gunRecoil, snap.muzzleFlash)
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(-1.35f, 1.85f, -0.9f)), rot, Vec3(0.16f, 0.16f, 0.16f))
+                drawSolidPart(boulderMesh, mModel, 1f, 0.15f, 0.15f, emissive = 1.6f)
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(1.35f, 1.85f, -0.9f)), rot, Vec3(0.16f, 0.16f, 0.16f))
+                drawSolidPart(boulderMesh, mModel, 0.15f, 1f, 0.25f, emissive = 1.6f)
+            }
+            AirframeType.LAND_BADGER -> {
+                // 8×8 APC: 8 solid spinning wheels (front 2 axles steer!) + rotating RWS turret + lights!
+                val steer = -snap.steeringAngle * 0.42f
+                val zs = floatArrayOf(-1.88f, -0.68f, 0.56f, 1.80f)
+                for (i in zs.indices) {
+                    val sAng = if (i == 0) steer else if (i == 1) steer * 0.52f else 0f
+                    drawWheel(pos, rot, -1.24f, 0.46f, zs[i], 0.46f, 0.38f, snap.wheelSpinRad, sAng)
+                    drawWheel(pos, rot, 1.24f, 0.46f, zs[i], 0.46f, 0.38f, snap.wheelSpinRad, sAng)
+                }
+                drawRwsTurret(pos, rot, 0f, 2.26f, -0.42f, snap.turretYawOffsetRad, snap.gunPitchRad, snap.gunRecoil, snap.muzzleFlash)
+                drawVehicleLights(pos, rot, 0.92f, -2.92f, 2.92f, 1.15f, 1.25f, night, snap.braking)
+            }
+            AirframeType.LAND_TITAN -> {
+                // Main Battle Tank: real CC0 rotating 360° turret + recoil kick + muzzle flash + 12 road wheels!
+                val turRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.turretYawOffsetRad)
+                val rec = snap.gunRecoil * 0.48f
+                val turPos = pos + rot.rotate(Vec3(-0.02f, 2.82f, -0.42f)) + turRot.rotate(Vec3(0f, 0f, rec))
+                Mat4.trs(mModel, turPos, turRot, Vec3(1f, 1f, 1f))
+                drawPbr(mdlMbtTurret, mModel, thermalHeat = 0.94f)
+                if (snap.muzzleFlash > 0.08f) {
+                    val mf = snap.muzzleFlash
+                    GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+                    Mat4.trs(mModel, turPos + turRot.rotate(Vec3(0f, 0.52f, -3.1f + rec)), turRot, Vec3(0.95f * mf, 0.95f * mf, 1.8f * mf))
+                    drawSolidPart(boulderMesh, mModel, 1f, 0.85f, 0.35f, a = 0.92f, emissive = 3.0f)
+                    GLES30.glDisable(GLES30.GL_BLEND)
+                }
+                for (sz in floatArrayOf(-2.05f, -1.23f, -0.41f, 0.41f, 1.23f, 2.05f)) {
+                    drawWheel(pos, rot, -1.58f, 0.48f, sz, 0.48f, 0.34f, snap.wheelSpinRad, 0f)
+                    drawWheel(pos, rot, 1.58f, 0.48f, sz, 0.48f, 0.34f, snap.wheelSpinRad, 0f)
+                }
+                drawVehicleLights(pos, rot, 1.15f, -3.38f, 3.38f, 1.55f, 1.48f, night, snap.braking)
+            }
+            AirframeType.LAND_VIPER -> {
+                // Tactical 4×4 Humvee: 4 spinning lugged wheels (front steers!) + roof gun + lights!
+                val steer = -snap.steeringAngle * 0.48f
+                drawWheel(pos, rot, -1.22f, 0.46f, -1.55f, 0.46f, 0.38f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, 1.22f, 0.46f, -1.55f, 0.46f, 0.38f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, -1.22f, 0.46f, 1.52f, 0.46f, 0.38f, snap.wheelSpinRad, 0f)
+                drawWheel(pos, rot, 1.22f, 0.46f, 1.52f, 0.46f, 0.38f, snap.wheelSpinRad, 0f)
+                drawRwsTurret(pos, rot, 0f, 2.18f, -0.10f, snap.turretYawOffsetRad, snap.gunPitchRad, snap.gunRecoil, snap.muzzleFlash)
+                drawVehicleLights(pos, rot, 0.88f, -2.52f, 2.52f, 1.05f, 1.18f, night, snap.braking)
+            }
+            AirframeType.LAND_BASTION -> {
+                // Heavy MRAP Armored Truck: 4 massive lugged wheels + roof RWS + police/tactical strobe bar!
+                val steer = -snap.steeringAngle * 0.44f
+                drawWheel(pos, rot, -1.58f, 0.62f, -1.80f, 0.62f, 0.46f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, 1.58f, 0.62f, -1.80f, 0.62f, 0.46f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, -1.58f, 0.62f, 1.70f, 0.62f, 0.46f, snap.wheelSpinRad, 0f)
+                drawWheel(pos, rot, 1.58f, 0.62f, 1.70f, 0.62f, 0.46f, snap.wheelSpinRad, 0f)
+                drawRwsTurret(pos, rot, 0f, 3.55f, -0.25f, snap.turretYawOffsetRad, snap.gunPitchRad, snap.gunRecoil, snap.muzzleFlash)
+                drawVehicleLights(pos, rot, 1.25f, -3.22f, 3.22f, 1.48f, 1.55f, night, snap.braking, strobeBar = true, timeSec = snap.timeSec)
+            }
+            AirframeType.LAND_NOMAD -> {
+                // Fast Desert Dune Buggy: wide off-road tires (front steers!) + roll-cage gun + rally LEDs!
+                val steer = -snap.steeringAngle * 0.56f
+                drawWheel(pos, rot, -1.25f, 0.42f, -1.42f, 0.42f, 0.42f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, 1.25f, 0.42f, -1.42f, 0.42f, 0.42f, snap.wheelSpinRad, steer)
+                drawWheel(pos, rot, -1.25f, 0.42f, 1.42f, 0.42f, 0.42f, snap.wheelSpinRad, 0f)
+                drawWheel(pos, rot, 1.25f, 0.42f, 1.42f, 0.42f, 0.42f, snap.wheelSpinRad, 0f)
+                drawRwsTurret(pos, rot, 0f, 2.02f, 0.25f, snap.turretYawOffsetRad, snap.gunPitchRad, snap.gunRecoil, snap.muzzleFlash)
+                drawVehicleLights(pos, rot, 0.72f, -2.18f, 2.18f, 0.96f, 0.98f, night, snap.braking)
+            }
         }
         litShader.setFloat("uEmissive", 0f)
-        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     private fun spawnPlatformTrails(snap: RenderSnapshot) {

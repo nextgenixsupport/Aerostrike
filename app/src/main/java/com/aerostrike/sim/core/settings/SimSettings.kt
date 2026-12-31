@@ -132,20 +132,88 @@ enum class AirframeType(
     ),
     LAND_BADGER(
         displayName = "UGV-8 Badger",
-        code = "UGV",
+        code = "APC",
         category = PlatformCategory.LAND_UGV,
         massKg = 680f,
-        maxThrustN = 4800f,
-        maxSpeedMs = 20f,
+        maxThrustN = 5200f,
+        maxSpeedMs = 21f,
         dragCoeff = 3.5f,
         armLengthM = 1.1f,
         rotorCount = 0,
         maxAmmo = 600,
         maxBombs = 10,
         maxHealth = 280f,
-        batteryCapacitySec = 800f,
+        batteryCapacitySec = 820f,
         baseRotorHz = 36f,
-        role = "Tracked ground drone · Turret & mortar"
+        role = "8×8 armored APC · Rotating RWS turret"
+    ),
+    LAND_TITAN(
+        displayName = "MBT-10 Titan",
+        code = "TANK",
+        category = PlatformCategory.LAND_UGV,
+        massKg = 1250f,
+        maxThrustN = 8800f,
+        maxSpeedMs = 17f,
+        dragCoeff = 4.2f,
+        armLengthM = 1.4f,
+        rotorCount = 0,
+        maxAmmo = 420,
+        maxBombs = 16,
+        maxHealth = 420f,
+        batteryCapacitySec = 900f,
+        baseRotorHz = 28f,
+        role = "Main battle tank · 360° cannon turret"
+    ),
+    LAND_VIPER(
+        displayName = "JLTV-7 Viper",
+        code = "4X4",
+        category = PlatformCategory.LAND_UGV,
+        massKg = 480f,
+        maxThrustN = 5200f,
+        maxSpeedMs = 31f,
+        dragCoeff = 2.6f,
+        armLengthM = 1.0f,
+        rotorCount = 0,
+        maxAmmo = 540,
+        maxBombs = 6,
+        maxHealth = 210f,
+        batteryCapacitySec = 760f,
+        baseRotorHz = 46f,
+        role = "Tactical 4×4 · Fast steer & roof gun"
+    ),
+    LAND_BASTION(
+        displayName = "MRAP-4 Bastion",
+        code = "MRAP",
+        category = PlatformCategory.LAND_UGV,
+        massKg = 880f,
+        maxThrustN = 6600f,
+        maxSpeedMs = 24f,
+        dragCoeff = 3.2f,
+        armLengthM = 1.25f,
+        rotorCount = 0,
+        maxAmmo = 660,
+        maxBombs = 10,
+        maxHealth = 340f,
+        batteryCapacitySec = 860f,
+        baseRotorHz = 32f,
+        role = "Armored tactical truck · Heavy shield"
+    ),
+    LAND_NOMAD(
+        displayName = "ATV-2 Nomad",
+        code = "BUGY",
+        category = PlatformCategory.LAND_UGV,
+        massKg = 310f,
+        maxThrustN = 4500f,
+        maxSpeedMs = 36f,
+        dragCoeff = 2.0f,
+        armLengthM = 0.9f,
+        rotorCount = 0,
+        maxAmmo = 360,
+        maxBombs = 4,
+        maxHealth = 165f,
+        batteryCapacitySec = 700f,
+        baseRotorHz = 58f,
+        role = "Desert dune buggy · Agile off-road scout"
     )
 }
 
@@ -237,7 +305,7 @@ data class SimSettings(
     val shadowQuality: Int = 1, // 0=Off, 1=1024, 2=2048
     val renderScale: Float = 1.0f,
     val particleDensity: Float = 0.85f,
-    val viewDistanceM: Float = 1400f,
+    val viewDistanceM: Float = 1550f,
     val dynamicFov: Boolean = true,
     val showFpsOverlay: Boolean = false,
 
@@ -277,7 +345,7 @@ data class SimSettings(
         shadowQuality = shadowQuality.coerceIn(0, 2),
         renderScale = renderScale.coerceIn(0.65f, 1.0f),
         particleDensity = particleDensity.coerceIn(0.25f, 1.5f),
-        viewDistanceM = viewDistanceM.coerceIn(700f, 2200f),
+        viewDistanceM = viewDistanceM.coerceIn(700f, 2600f),
         hudOpacity = hudOpacity.coerceIn(0.35f, 1.0f),
         hudScale = hudScale.coerceIn(0.8f, 1.25f),
         masterVolume = masterVolume.coerceIn(0f, 1f),
@@ -298,7 +366,7 @@ data class SimSettings(
             shadowQuality = 0,
             renderScale = 0.8f,
             particleDensity = 0.45f,
-            viewDistanceM = 950f
+            viewDistanceM = 1100f
         )
         GraphicsPreset.BALANCED -> copy(
             graphicsPreset = preset,
@@ -306,7 +374,7 @@ data class SimSettings(
             shadowQuality = 1,
             renderScale = 1.0f,
             particleDensity = 0.85f,
-            viewDistanceM = 1400f
+            viewDistanceM = 1550f
         )
         GraphicsPreset.ULTRA -> copy(
             graphicsPreset = preset,
@@ -314,7 +382,7 @@ data class SimSettings(
             shadowQuality = 2,
             renderScale = 1.0f,
             particleDensity = 1.3f,
-            viewDistanceM = 2000f
+            viewDistanceM = 2300f
         )
         GraphicsPreset.CUSTOM -> copy(graphicsPreset = preset)
     }

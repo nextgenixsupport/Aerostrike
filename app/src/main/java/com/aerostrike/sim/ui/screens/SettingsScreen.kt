@@ -230,7 +230,7 @@ fun SettingsScreen(
                         SliderRow("Weather / VFX Density", "${(settings.particleDensity * 100).roundToInt()}%", settings.particleDensity, 0.3f..1.5f) {
                             onUpdateSettings(settings.copy(graphicsPreset = GraphicsPreset.CUSTOM, particleDensity = it))
                         }
-                        SliderRow("View Distance", "${settings.viewDistanceM.roundToInt()} m", settings.viewDistanceM, 700f..2200f) {
+                        SliderRow("View Distance", "${settings.viewDistanceM.roundToInt()} m", settings.viewDistanceM, 700f..2600f) {
                             onUpdateSettings(settings.copy(graphicsPreset = GraphicsPreset.CUSTOM, viewDistanceM = it))
                         }
                         ToggleRow("Dynamic Speed FOV", "Subtle FOV widen at high velocity", settings.dynamicFov) {
