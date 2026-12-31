@@ -23,6 +23,7 @@ import com.aerostrike.sim.core.settings.BiomeType
 import com.aerostrike.sim.core.settings.BombType
 import com.aerostrike.sim.core.settings.CameraMode
 import com.aerostrike.sim.core.settings.FlightMode
+import com.aerostrike.sim.core.settings.GraphicsPreset
 import com.aerostrike.sim.core.settings.OpticsMode
 import com.aerostrike.sim.core.settings.PlatformCategory
 import com.aerostrike.sim.core.settings.SimSettings
@@ -45,7 +46,9 @@ sealed interface AudioEvent {
     data object HitConfirm : AudioEvent
     data object KillConfirm : AudioEvent
     data object GatePass : AudioEvent
-    data object ArmToggle : AudioEvent
+    data class ArmToggle(val armed: Boolean = true) : AudioEvent
+    data object TakeoffCleared : AudioEvent
+    data object FlareDeploy : AudioEvent
     data object CrashImpact : AudioEvent
     data object MissionComplete : AudioEvent
     data object MissionFailed : AudioEvent
@@ -182,13 +185,24 @@ class SimulationEngine(
     val pendingImpacts = ConcurrentLinkedQueue<ImpactEvent>()
     val pendingFlares = ConcurrentLinkedQueue<Vec3>()
 
+    private fun <T> offerCapped(q: ConcurrentLinkedQueue<T>, item: T, maxItems: Int) {
+        if (q.size >= maxItems) q.poll()
+        q.add(item)
+    }
+
+    private fun chunkRadiusForPreset(): Int = when (settings.graphicsPreset) {
+        GraphicsPreset.PERFORMANCE -> 3
+        GraphicsPreset.ULTRA -> 5
+        else -> 4
+    }
+
     @Volatile var activeSpec: MissionSpec = MissionCatalog.openWorldSpec(
-        BiomeType.COAST, WeatherType.CLEAR, TimeOfDayPreset.GOLDEN
+        BiomeType.COAST, WeatherType.CLEAR, TimeOfDayPreset.NOON
     )
         private set
 
     @Volatile var weather: WeatherType = WeatherType.CLEAR
-    @Volatile var timeHour: Float = 17.3f
+    @Volatile var timeHour: Float = TimeOfDayPreset.NOON.hour
     @Volatile var weaponsArmed: Boolean = false
     @Volatile var selectedBombType: BombType = BombType.HE_PRECISION
     @Volatile var cameraMode: CameraMode = CameraMode.CHASE
@@ -281,6 +295,7 @@ class SimulationEngine(
 
         val spawn = computeSpawnPosition(activeSpec, airframe)
         val startAirborne = airframe.category == PlatformCategory.FIGHTER_JET && activeSpec.requiresAirPlatform
+        world.chunkStreamer.setRadius(chunkRadiusForPreset())
         world.chunkStreamer.update(spawn)
 
         currentInput = PilotInput()
@@ -318,6 +333,9 @@ class SimulationEngine(
         lockedLeadPos = null
 
         spawnMissionEntities(activeSpec, spawn)
+        if (!hangarMode) {
+            offerCapped(audioEvents, AudioEvent.TakeoffCleared, 48)
+        }
         latestSnapshot = buildSnapshot()
     }
 
@@ -363,7 +381,7 @@ class SimulationEngine(
     fun switchAirframeInPlace(airframe: AirframeType) {
         if (airframe.category == PlatformCategory.NAVAL_USV && world.biome != BiomeType.COAST) {
             loadMission(
-                MissionCatalog.openWorldSpec(BiomeType.COAST, weather, TimeOfDayPreset.GOLDEN),
+                MissionCatalog.openWorldSpec(BiomeType.COAST, weather, TimeOfDayPreset.NOON),
                 airframe,
                 hangarMode = false,
                 preserveSandboxFlags = true
@@ -373,6 +391,7 @@ class SimulationEngine(
         physics.airframe = airframe
         val spawn = computeSpawnPosition(activeSpec, airframe)
         val startAirborne = airframe.category == PlatformCategory.FIGHTER_JET && activeSpec.requiresAirPlatform
+        world.chunkStreamer.setRadius(chunkRadiusForPreset())
         world.chunkStreamer.update(spawn)
         currentInput = PilotInput()
         physics.reset(spawn, 0f, startAirborne = startAirborne)
@@ -391,9 +410,9 @@ class SimulationEngine(
         if (!inf && flareCount <= 0) return
         if (!inf) flareCount--
         flareTimer = 2.8f
-        pendingFlares.add(physics.state.pos)
-        audioEvents.add(AudioEvent.ArmToggle)
-        hapticEvents.add(HapticEvent.ArmDoubleClick)
+        offerCapped(pendingFlares, physics.state.pos, 16)
+        offerCapped(audioEvents, AudioEvent.FlareDeploy, 48)
+        offerCapped(hapticEvents, HapticEvent.ArmDoubleClick, 32)
     }
 
     private fun spawnMissionEntities(spec: MissionSpec, playerSpawn: Vec3) {
@@ -591,8 +610,8 @@ class SimulationEngine(
 
     fun toggleArm() {
         weaponsArmed = !weaponsArmed
-        audioEvents.add(AudioEvent.ArmToggle)
-        hapticEvents.add(HapticEvent.ArmDoubleClick)
+        offerCapped(audioEvents, AudioEvent.ArmToggle(weaponsArmed), 48)
+        offerCapped(hapticEvents, HapticEvent.ArmDoubleClick, 32)
     }
 
     fun cycleFlightMode() {
@@ -631,6 +650,7 @@ class SimulationEngine(
         val frameDt = frameDtRaw.coerceIn(0f, 0.05f)
         if (paused) return
 
+        world.chunkStreamer.setRadius(chunkRadiusForPreset())
         simTimeSec += frameDt
         if (hitMarkerTimer > 0f) hitMarkerTimer = (hitMarkerTimer - frameDt * 3.8f).coerceAtLeast(0f)
         if (screenShake > 0f) screenShake = (screenShake - frameDt * 2.4f).coerceAtLeast(0f)
@@ -642,7 +662,7 @@ class SimulationEngine(
             if (lightningTimer <= 0f) {
                 lightningFlash = 0.95f
                 lightningTimer = 4.5f + ((simTimeSec * 17f) % 8f)
-                audioEvents.add(AudioEvent.Thunder(0.35f + ((simTimeSec * 3f) % 1.4f), 0.7f))
+                offerCapped(audioEvents, AudioEvent.Thunder(0.35f + ((simTimeSec * 3f) % 1.4f), 0.7f), 48)
             }
         }
 
@@ -755,8 +775,8 @@ class SimulationEngine(
         if (collided) {
             screenShake = (screenShake + 0.65f).coerceAtMost(1.2f)
             damageFlash = 0.85f
-            audioEvents.add(AudioEvent.CrashImpact)
-            hapticEvents.add(HapticEvent.HitImpact)
+            offerCapped(audioEvents, AudioEvent.CrashImpact, 48)
+            offerCapped(hapticEvents, HapticEvent.HitImpact, 32)
         }
         if (physics.state.speedMs > maxSpeedObserved) maxSpeedObserved = physics.state.speedMs
 
@@ -782,8 +802,8 @@ class SimulationEngine(
                     physics.state.muzzleFlash = 1.0f
                     physics.applyRecoil(gunAimDir * -0.35f)
                     screenShake = (screenShake + 0.045f).coerceAtMost(1f)
-                    audioEvents.add(AudioEvent.GunFire)
-                    hapticEvents.add(HapticEvent.GunTick)
+                    offerCapped(audioEvents, AudioEvent.GunFire, 48)
+                    offerCapped(hapticEvents, HapticEvent.GunTick, 32)
                 }
             }
             if (effectiveInput.dropBomb && !dropLatch && (inf || bombs > 0)) {
@@ -802,8 +822,8 @@ class SimulationEngine(
                         physics.state.muzzleFlash = 1.0f
                         physics.applyRecoil(aimRot.rotate(Vec3(0f, 0f, 1f)) * 220f)
                     }
-                    audioEvents.add(if (isSurfacePlatform) AudioEvent.CannonBlast else AudioEvent.BombDrop)
-                    hapticEvents.add(if (isSurfacePlatform) HapticEvent.CannonKick else HapticEvent.BombRelease)
+                    offerCapped(audioEvents, if (isSurfacePlatform) AudioEvent.CannonBlast else AudioEvent.BombDrop, 48)
+                    offerCapped(hapticEvents, if (isSurfacePlatform) HapticEvent.CannonKick else HapticEvent.BombRelease, 32)
                 }
             }
         }
@@ -830,15 +850,15 @@ class SimulationEngine(
 
         for (i in expBuffer.indices) {
             val e = expBuffer[i]
-            pendingExplosions.add(e)
+            offerCapped(pendingExplosions, e, 24)
             ai.notifyExplosion(e.pos, e.radius)
             val dist = (e.pos - physics.state.pos).length()
             val prox = (1f - dist / 190f).coerceIn(0f, 1f)
             if (!e.isSmoke) {
                 screenShake = (screenShake + prox * 0.95f).coerceAtMost(1.4f)
-                if (prox > 0.15f) hapticEvents.add(HapticEvent.ExplosionRumble(prox))
+                if (prox > 0.15f) offerCapped(hapticEvents, HapticEvent.ExplosionRumble(prox), 32)
             }
-            audioEvents.add(AudioEvent.Explosion(dist, e.isWater, e.isSmoke))
+            offerCapped(audioEvents, AudioEvent.Explosion(dist, e.isWater, e.isSmoke), 48)
             if (!e.isSmoke && e.damage > 0f) {
                 for (u in ai.units) {
                     if (!u.alive) continue
@@ -855,11 +875,11 @@ class SimulationEngine(
                 if (!godMode && settings.crashDamageEnabled && dist < e.radius * 0.72f) {
                     physics.applyDamage(e.damage * 0.25f * (1f - dist / (e.radius * 0.72f)), true)
                     damageFlash = 0.6f
-                    hapticEvents.add(HapticEvent.HitImpact)
+                    offerCapped(hapticEvents, HapticEvent.HitImpact, 32)
                 }
             }
         }
-        for (i in impBuffer.indices) pendingImpacts.add(impBuffer[i])
+        for (i in impBuffer.indices) offerCapped(pendingImpacts, impBuffer[i], 48)
 
         lastThreat = ai.step(dt, simTimeSec, physics.state.pos, physics.state.vel, !physics.state.crashed, world, ballistics, settings.aiAggression, playerFlaresActive = flareTimer > 0f)
 
@@ -868,8 +888,8 @@ class SimulationEngine(
                 g.passed = true
                 gatesPassed++
                 score += 200
-                audioEvents.add(AudioEvent.GatePass)
-                hapticEvents.add(HapticEvent.ArmDoubleClick)
+                offerCapped(audioEvents, AudioEvent.GatePass, 48)
+                offerCapped(hapticEvents, HapticEvent.ArmDoubleClick, 32)
             }
         }
         evaluateMissionStatus()
@@ -892,9 +912,9 @@ class SimulationEngine(
                         p.active = false
                         shotsHit++
                         hitMarkerTimer = 1.0f
-                        pendingImpacts.add(ImpactEvent(p.pos, false, true))
+                        offerCapped(pendingImpacts, ImpactEvent(p.pos, false, true), 48)
                         damageUnit(u, p.damage)
-                        audioEvents.add(AudioEvent.HitConfirm)
+                        offerCapped(audioEvents, AudioEvent.HitConfirm, 48)
                         break
                     }
                 }
@@ -909,8 +929,8 @@ class SimulationEngine(
                     physics.applyDamage(p.damage, settings.crashDamageEnabled)
                     damageFlash = (damageFlash + 0.45f).coerceAtMost(1f)
                     screenShake = (screenShake + 0.28f).coerceAtMost(1.2f)
-                    audioEvents.add(AudioEvent.CrashImpact)
-                    hapticEvents.add(HapticEvent.HitImpact)
+                    offerCapped(audioEvents, AudioEvent.CrashImpact, 48)
+                    offerCapped(hapticEvents, HapticEvent.HitImpact, 32)
                 }
             }
         }
@@ -924,10 +944,10 @@ class SimulationEngine(
             targetsDestroyed++
             score += u.type.scoreValue
             hitMarkerTimer = 1.0f
-            pendingExplosions.add(ExplosionEvent(u.pos, 11f, 0f, false, false, true))
-            audioEvents.add(AudioEvent.KillConfirm)
-            audioEvents.add(AudioEvent.Explosion((u.pos - physics.state.pos).length(), false, false))
-            hapticEvents.add(HapticEvent.KillPulse)
+            offerCapped(pendingExplosions, ExplosionEvent(u.pos, 11f, 0f, false, false, true), 24)
+            offerCapped(audioEvents, AudioEvent.KillConfirm, 48)
+            offerCapped(audioEvents, AudioEvent.Explosion((u.pos - physics.state.pos).length(), false, false), 48)
+            offerCapped(hapticEvents, HapticEvent.KillPulse, 32)
         }
     }
 
@@ -951,11 +971,11 @@ class SimulationEngine(
                 missionTimeSec <= activeSpec.parTimeSec * 1.45f -> 2
                 else -> 1
             }
-            audioEvents.add(AudioEvent.MissionComplete)
+            offerCapped(audioEvents, AudioEvent.MissionComplete, 48)
             completedDebrief = DebriefResult(activeSpec.id, activeSpec.title, true, stars, finalScore, missionTimeSec, targetsDestroyed, gatesPassed, shotsFired, shotsHit, bombsDropped, (((physics.airframe.maxHealth - physics.state.health) / physics.airframe.maxHealth) * 100f).toInt(), maxSpeedObserved)
         } else if (physics.state.crashed) {
             wasMissionEnded = true
-            audioEvents.add(AudioEvent.MissionFailed)
+            offerCapped(audioEvents, AudioEvent.MissionFailed, 48)
             completedDebrief = DebriefResult(activeSpec.id, activeSpec.title, false, 0, score, missionTimeSec, targetsDestroyed, gatesPassed, shotsFired, shotsHit, bombsDropped, 100, maxSpeedObserved)
         }
     }

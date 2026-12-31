@@ -16,6 +16,7 @@ import com.aerostrike.sim.core.math.Vec3
 import com.aerostrike.sim.core.settings.AirframeType
 import com.aerostrike.sim.core.settings.BiomeType
 import com.aerostrike.sim.core.settings.CameraMode
+import com.aerostrike.sim.core.settings.GraphicsPreset
 import com.aerostrike.sim.core.settings.PlatformCategory
 import com.aerostrike.sim.core.settings.WeatherType
 import com.aerostrike.sim.core.world.PropKind
@@ -40,12 +41,12 @@ private class Particle {
 }
 
 /**
- * Photorealistic OpenGL ES 3.0 Renderer (v3.0.0):
- *  - 22 real CC0 1.0 PBR .a3m 3D models (diffuse + tangent-space normal + ORM maps)
- *  - 12 real Poly Haven CC0 photographic terrain & architecture PBR texture sets (36 maps)
- *  - 6 real Poly Haven CC0 360° pure-sky HDRI panoramas driving skybox AND Fresnel IBL reflections
- *  - 9-tap soft PCF shadows cast by terrain, buildings, hero vehicles, NPCs, turrets, ships & landmarks
- *  - True linear-space lighting + ACES filmic tone mapping + sRGB gamma output
+ * Photorealistic OpenGL ES 3.0 Renderer (v7.0.0):
+ *  - 80 real CC0 1.0 PBR .a3m 3D meshes (articulated sub-meshes sharing parent textures)
+ *  - Lazy-loaded active-biome Poly Haven CC0 PBR terrain sets (evicts inactive biomes)
+ *  - Lazy-loaded active 360° pure-sky HDRI panorama (~53–61 MiB VRAM saved!)
+ *  - RGB_565 roughness/ORM/opaque utility maps + OOM-safe terrain & FBO fallback + onTrimMemory support
+ *  - 9-tap soft PCF shadows + ACES filmic tone mapping + sRGB gamma output
  */
 class AerostrikeRenderer(
     private val context: Context,
@@ -55,6 +56,13 @@ class AerostrikeRenderer(
     @Volatile var lastVpMatrix: FloatArray = FloatArray(16)
     @Volatile var fpsMeasured: Float = 60f
     @Volatile var glRendererString: String = "GLES 3.0"
+    @Volatile private var pendingTrimMemory: Boolean = false
+    @Volatile private var lowRamMode: Boolean = false
+
+    fun requestTrimMemory(aggressive: Boolean = false) {
+        if (aggressive) lowRamMode = true
+        pendingTrimMemory = true
+    }
 
     private lateinit var shadowShader: ShaderProgram
     private lateinit var skyShader: ShaderProgram
@@ -142,33 +150,25 @@ class AerostrikeRenderer(
     private lateinit var mdlRefinery: PbrAsset
     private lateinit var mdlStadium: PbrAsset
 
-    // 12 Real Poly Haven CC0 photographic terrain & architecture PBR sets (diff/nor/rough)
-    private var phCoastSandD = 0; private var phCoastSandN = 0; private var phCoastSandR = 0
-    private var phCoastGrassD = 0; private var phCoastGrassN = 0; private var phCoastGrassR = 0
-    private var phCliffRockD = 0; private var phCliffRockN = 0; private var phCliffRockR = 0
-    private var phDesertSandD = 0; private var phDesertSandN = 0; private var phDesertSandR = 0
-    private var phDesertCliffD = 0; private var phDesertCliffN = 0; private var phDesertCliffR = 0
+    // Always-resident shared architecture & airport PBR maps (roughness in RGB_565)
     private var phCityAsphaltD = 0; private var phCityAsphaltN = 0; private var phCityAsphaltR = 0
-    private var phCityConcreteD = 0; private var phCityConcreteN = 0; private var phCityConcreteR = 0
+    private var phCityConcreteD = 0
     private var phCityFacadeD = 0; private var phCityFacadeN = 0; private var phCityFacadeR = 0
-    private var phMtnGrassD = 0; private var phMtnGrassN = 0; private var phMtnGrassR = 0
-    private var phMtnRockD = 0; private var phMtnRockN = 0; private var phMtnRockR = 0
-    private var phMtnSnowD = 0; private var phMtnSnowN = 0; private var phMtnSnowR = 0
     private var phBunkerD = 0; private var phBunkerN = 0; private var phBunkerR = 0
 
-    // 7 Real Poly Haven CC0 360° 2K pure-sky cloud & sun panoramas
-    private var skyCoast = 0
-    private var skyDesert = 0
-    private var skyCity = 0
-    private var skyMountain = 0
-    private var skySunset = 0
-    private var skyStorm = 0
-    private var skyNight = 0
+    // Lazy active-biome terrain PBR texture cache (evicts unused biomes on switch!)
+    private var activeTerrainBiome: BiomeType? = null
+    private val activeTerrainTex = IntArray(7)
+    private val ownedTerrainTex = ArrayList<Int>(7)
+
+    // Lazy active 360° pure-sky HDRI panorama cache (only 1 skybox in VRAM at a time!)
+    private var activeSkyPath: String = ""
+    private var activeSkyLowMem: Boolean = false
+    private var activeSkyTex: Int = 0
 
     // Utility textures & VFX sprites
     private var texHelipad = 0
     private var texRunway = 0
-    private var texWheelHub = 0
     private var texWaterN = 0
     private var texSmokePuff = 0
     private var texFirePuff = 0
@@ -202,8 +202,27 @@ class AerostrikeRenderer(
     private val mVPNoTrans = FloatArray(16); private val mLightProj = FloatArray(16)
     private val mLightView = FloatArray(16); private val mLightVP = FloatArray(16)
     private val mModel = FloatArray(16); private val mTemp = FloatArray(16)
+    private val vpOutA = FloatArray(16); private val vpOutB = FloatArray(16)
+    private var vpToggle = false
+
+    // Pre-allocated hot-loop constants (eliminates per-frame array/Vec3 GC churn)
+    private val unitScale = Vec3(1f, 1f, 1f)
+    private val axisZ = Vec3(0f, 0f, 1f)
+    private val pairSign = floatArrayOf(-1f, 1f)
+    private val taxiTurnoffZ = FloatArray(3)
+    private val apcAxleZ = floatArrayOf(-1.78f, -0.58f, 0.62f, 1.82f)
+    private val endZPair = FloatArray(2)
+    private val quadPropOff = arrayOf(
+        Vec3(-0.882f, 0.310f, -0.716f),
+        Vec3( 0.875f, 0.310f, -0.734f),
+        Vec3(-0.920f, 0.310f,  0.710f),
+        Vec3( 0.911f, 0.310f,  0.698f)
+    )
+    private val quadPropDir = floatArrayOf(1f, -1f, -1f, 1f)
+    private val vtolHubTmp = arrayOf(Vec3.ZERO, Vec3.ZERO)
 
     private var loadedWorldRev = -1
+    private var loadedTerrainGrid = 0
     private var camPos = Vec3(0f, 30f, 20f)
     private var smoothCamPos = Vec3(0f, 30f, 20f)
     private var smoothCamLook = Vec3(0f, 20f, 0f)
@@ -213,6 +232,17 @@ class AerostrikeRenderer(
     private var rotorSpinAngle = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // Reset GL handle caches cleanly on fresh surface / EGL context loss
+        activeTerrainBiome = null
+        ownedTerrainTex.clear()
+        for (i in 0..6) activeTerrainTex[i] = 0
+        activeSkyPath = ""
+        activeSkyLowMem = false
+        activeSkyTex = 0
+        sceneFbo = 0; sceneColorTex = 0; sceneDepthRb = 0
+        shadowFbo = 0; shadowTex = 0
+        terrainMesh = null
+
         glRendererString = GLES30.glGetString(GLES30.GL_RENDERER) ?: "OpenGL ES 3.0"
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
@@ -309,70 +339,106 @@ class AerostrikeRenderer(
         mdlRefinery = AssetGlLoader.loadPbrModel(context, "prop_refinery")
         mdlStadium = AssetGlLoader.loadPbrModel(context, "prop_stadium")
 
-        // Load all 12 real Poly Haven CC0 photographic terrain & architecture PBR sets
-        phCoastSandD = AssetGlLoader.loadTexture(context, "textures/ph_coast_sand_diff.jpg")
-        phCoastSandN = AssetGlLoader.loadTexture(context, "textures/ph_coast_sand_nor.jpg")
-        phCoastSandR = AssetGlLoader.loadTexture(context, "textures/ph_coast_sand_rough.jpg")
-        phCoastGrassD = AssetGlLoader.loadTexture(context, "textures/ph_coast_grass_diff.jpg")
-        phCoastGrassN = AssetGlLoader.loadTexture(context, "textures/ph_coast_grass_nor.jpg")
-        phCoastGrassR = AssetGlLoader.loadTexture(context, "textures/ph_coast_grass_rough.jpg")
-        phCliffRockD = AssetGlLoader.loadTexture(context, "textures/ph_cliff_rock_diff.jpg")
-        phCliffRockN = AssetGlLoader.loadTexture(context, "textures/ph_cliff_rock_nor.jpg")
-        phCliffRockR = AssetGlLoader.loadTexture(context, "textures/ph_cliff_rock_rough.jpg")
-        phDesertSandD = AssetGlLoader.loadTexture(context, "textures/ph_desert_sand_diff.jpg")
-        phDesertSandN = AssetGlLoader.loadTexture(context, "textures/ph_desert_sand_nor.jpg")
-        phDesertSandR = AssetGlLoader.loadTexture(context, "textures/ph_desert_sand_rough.jpg")
-        phDesertCliffD = AssetGlLoader.loadTexture(context, "textures/ph_desert_cliff_diff.jpg")
-        phDesertCliffN = AssetGlLoader.loadTexture(context, "textures/ph_desert_cliff_nor.jpg")
-        phDesertCliffR = AssetGlLoader.loadTexture(context, "textures/ph_desert_cliff_rough.jpg")
+        // Always-resident shared airport & building-LOD PBR sets (roughness in RGB_565 saves 50% VRAM!)
         phCityAsphaltD = AssetGlLoader.loadTexture(context, "textures/ph_city_asphalt_diff.jpg")
         phCityAsphaltN = AssetGlLoader.loadTexture(context, "textures/ph_city_asphalt_nor.jpg")
-        phCityAsphaltR = AssetGlLoader.loadTexture(context, "textures/ph_city_asphalt_rough.jpg")
+        phCityAsphaltR = AssetGlLoader.loadTexture(context, "textures/ph_city_asphalt_rough.jpg", preferRgb565 = true)
         phCityConcreteD = AssetGlLoader.loadTexture(context, "textures/ph_city_concrete_diff.jpg")
-        phCityConcreteN = AssetGlLoader.loadTexture(context, "textures/ph_city_concrete_nor.jpg")
-        phCityConcreteR = AssetGlLoader.loadTexture(context, "textures/ph_city_concrete_rough.jpg")
         phCityFacadeD = AssetGlLoader.loadTexture(context, "textures/ph_city_facade_diff.jpg")
         phCityFacadeN = AssetGlLoader.loadTexture(context, "textures/ph_city_facade_nor.jpg")
-        phCityFacadeR = AssetGlLoader.loadTexture(context, "textures/ph_city_facade_rough.jpg")
-        phMtnGrassD = AssetGlLoader.loadTexture(context, "textures/ph_mtn_grass_diff.jpg")
-        phMtnGrassN = AssetGlLoader.loadTexture(context, "textures/ph_mtn_grass_nor.jpg")
-        phMtnGrassR = AssetGlLoader.loadTexture(context, "textures/ph_mtn_grass_rough.jpg")
-        phMtnRockD = AssetGlLoader.loadTexture(context, "textures/ph_mtn_rock_diff.jpg")
-        phMtnRockN = AssetGlLoader.loadTexture(context, "textures/ph_mtn_rock_nor.jpg")
-        phMtnRockR = AssetGlLoader.loadTexture(context, "textures/ph_mtn_rock_rough.jpg")
-        phMtnSnowD = AssetGlLoader.loadTexture(context, "textures/ph_mtn_snow_diff.jpg")
-        phMtnSnowN = AssetGlLoader.loadTexture(context, "textures/ph_mtn_snow_nor.jpg")
-        phMtnSnowR = AssetGlLoader.loadTexture(context, "textures/ph_mtn_snow_rough.jpg")
+        phCityFacadeR = AssetGlLoader.loadTexture(context, "textures/ph_city_facade_rough.jpg", preferRgb565 = true)
         phBunkerD = AssetGlLoader.loadTexture(context, "textures/ph_bunker_conc_diff.jpg")
         phBunkerN = AssetGlLoader.loadTexture(context, "textures/ph_bunker_conc_nor.jpg")
-        phBunkerR = AssetGlLoader.loadTexture(context, "textures/ph_bunker_conc_rough.jpg")
+        phBunkerR = AssetGlLoader.loadTexture(context, "textures/ph_bunker_conc_rough.jpg", preferRgb565 = true)
 
-        // Load 7 crisp 2048x1024 Poly Haven pure-sky cloud & sun panoramas
-        skyCoast = AssetGlLoader.loadEquirectSky(context, "textures/sky_coast.jpg")
-        skyDesert = AssetGlLoader.loadEquirectSky(context, "textures/sky_desert.jpg")
-        skyCity = AssetGlLoader.loadEquirectSky(context, "textures/sky_city.jpg")
-        skyMountain = AssetGlLoader.loadEquirectSky(context, "textures/sky_mountain.jpg")
-        skySunset = AssetGlLoader.loadEquirectSky(context, "textures/sky_sunset.jpg")
-        skyStorm = AssetGlLoader.loadEquirectSky(context, "textures/sky_storm.jpg")
-        skyNight = AssetGlLoader.loadEquirectSky(context, "textures/sky_night.jpg")
+        // Pre-warm initial skybox & terrain lazily (only 1 skybox + 1 biome resident at any time!)
+        ensureSkyTexture("textures/sky_coast.jpg", lowMem = engine.settings.graphicsPreset == GraphicsPreset.PERFORMANCE)
+        ensureBiomeTerrainTextures(engine.world.biome)
 
-        texHelipad = AssetGlLoader.loadTexture(context, "textures/helipad.jpg", repeat = false)
-        texRunway = AssetGlLoader.loadTexture(context, "textures/runway.jpg", repeat = false)
-        texWheelHub = AssetGlLoader.loadTexture(context, "textures/wheel_hub.jpg", repeat = false)
+        texHelipad = AssetGlLoader.loadTexture(context, "textures/helipad.jpg", repeat = false, preferRgb565 = true)
+        texRunway = AssetGlLoader.loadTexture(context, "textures/runway.jpg", repeat = false, preferRgb565 = true)
         texWaterN = AssetGlLoader.loadTexture(context, "textures/water_n.png")
         texSmokePuff = AssetGlLoader.loadTexture(context, "textures/smoke_puff.png", repeat = false)
         texFirePuff = AssetGlLoader.loadTexture(context, "textures/fire_puff.png", repeat = false)
         texShockwave = AssetGlLoader.loadTexture(context, "textures/shockwave_ring.png", repeat = false)
 
         initDynamicBuffers()
-        initShadowFbo(1024)
+        val initShadow = when (engine.settings.shadowQuality) { 2 -> 2048; 1 -> 1024; else -> 32 }
+        initShadowFbo(initShadow)
         for (i in 0 until weatherCount) {
             wxOff[i * 3 + 0] = (rng.nextFloat() - 0.5f) * 90f
             wxOff[i * 3 + 1] = rng.nextFloat() * 55f
             wxOff[i * 3 + 2] = (rng.nextFloat() - 0.5f) * 90f
         }
         loadedWorldRev = -1
+        loadedTerrainGrid = 0
         lastFrameNs = SystemClock.elapsedRealtimeNanos()
+    }
+
+    private fun ensureSkyTexture(path: String, lowMem: Boolean): Int {
+        if (activeSkyPath == path && activeSkyLowMem == lowMem && activeSkyTex != 0) return activeSkyTex
+        if (activeSkyTex != 0) {
+            AssetGlLoader.deleteTexture(activeSkyTex)
+            activeSkyTex = 0
+        }
+        activeSkyTex = AssetGlLoader.loadEquirectSky(context, path, lowMemory = lowMem)
+        activeSkyPath = path
+        activeSkyLowMem = lowMem
+        return activeSkyTex
+    }
+
+    private fun ensureBiomeTerrainTextures(biome: BiomeType) {
+        if (activeTerrainBiome == biome && activeTerrainTex[0] != 0) return
+        for (id in ownedTerrainTex) AssetGlLoader.deleteTexture(id)
+        ownedTerrainTex.clear()
+
+        fun ownTex(path: String, rough: Boolean = false): Int {
+            val id = AssetGlLoader.loadTexture(context, path, preferRgb565 = rough)
+            if (id != 0) ownedTerrainTex.add(id)
+            return id
+        }
+
+        when (biome) {
+            BiomeType.COAST -> {
+                activeTerrainTex[0] = ownTex("textures/ph_coast_sand_diff.jpg")
+                activeTerrainTex[1] = ownTex("textures/ph_coast_grass_diff.jpg")
+                activeTerrainTex[2] = ownTex("textures/ph_cliff_rock_diff.jpg")
+                activeTerrainTex[3] = ownTex("textures/ph_coast_sand_nor.jpg")
+                activeTerrainTex[4] = ownTex("textures/ph_cliff_rock_nor.jpg")
+                activeTerrainTex[5] = ownTex("textures/ph_coast_sand_rough.jpg", rough = true)
+                activeTerrainTex[6] = ownTex("textures/ph_cliff_rock_rough.jpg", rough = true)
+            }
+            BiomeType.DESERT -> {
+                val sandD = ownTex("textures/ph_desert_sand_diff.jpg")
+                activeTerrainTex[0] = sandD
+                activeTerrainTex[1] = ownTex("textures/ph_desert_cliff_diff.jpg")
+                activeTerrainTex[2] = sandD
+                activeTerrainTex[3] = ownTex("textures/ph_desert_sand_nor.jpg")
+                activeTerrainTex[4] = ownTex("textures/ph_desert_cliff_nor.jpg")
+                activeTerrainTex[5] = ownTex("textures/ph_desert_sand_rough.jpg", rough = true)
+                activeTerrainTex[6] = ownTex("textures/ph_desert_cliff_rough.jpg", rough = true)
+            }
+            BiomeType.CITY -> {
+                // Reuses already-resident asphalt & concrete diffuse maps -> only 4 extra textures!
+                activeTerrainTex[0] = phCityAsphaltD
+                activeTerrainTex[1] = phCityConcreteD
+                activeTerrainTex[2] = ownTex("textures/ph_coast_grass_diff.jpg")
+                activeTerrainTex[3] = phCityAsphaltN
+                activeTerrainTex[4] = ownTex("textures/ph_city_concrete_nor.jpg")
+                activeTerrainTex[5] = phCityAsphaltR
+                activeTerrainTex[6] = ownTex("textures/ph_city_concrete_rough.jpg", rough = true)
+            }
+            BiomeType.MOUNTAIN -> {
+                activeTerrainTex[0] = ownTex("textures/ph_mtn_grass_diff.jpg")
+                activeTerrainTex[1] = ownTex("textures/ph_mtn_rock_diff.jpg")
+                activeTerrainTex[2] = ownTex("textures/ph_mtn_snow_diff.jpg")
+                activeTerrainTex[3] = ownTex("textures/ph_mtn_grass_nor.jpg")
+                activeTerrainTex[4] = ownTex("textures/ph_mtn_rock_nor.jpg")
+                activeTerrainTex[5] = ownTex("textures/ph_mtn_grass_rough.jpg", rough = true)
+                activeTerrainTex[6] = ownTex("textures/ph_mtn_rock_rough.jpg", rough = true)
+            }
+        }
+        activeTerrainBiome = biome
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -389,13 +455,29 @@ class AerostrikeRenderer(
             fpsMeasured = fpsFrames / fpsAccumSec; fpsAccumSec = 0f; fpsFrames = 0
         }
 
+        if (pendingTrimMemory) {
+            pendingTrimMemory = false
+            for (p in particles) p.active = false
+            if (shadowSize > 512) initShadowFbo(512)
+            if (lowRamMode && activeSkyPath.isNotEmpty() && !activeSkyLowMem) {
+                ensureSkyTexture(activeSkyPath, lowMem = true)
+            }
+        }
+
         engine.update(dt)
         val snap = engine.latestSnapshot ?: return
 
-        if (loadedWorldRev != engine.worldRevision) {
+        val desiredGrid = if (engine.settings.graphicsPreset == GraphicsPreset.PERFORMANCE || lowRamMode) 128 else 168
+        if (loadedWorldRev != engine.worldRevision || loadedTerrainGrid != desiredGrid) {
             terrainMesh?.release()
-            terrainMesh = MeshBuilder.buildTerrain(engine.world, 168)
+            terrainMesh = try {
+                MeshBuilder.buildTerrain(engine.world, desiredGrid)
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                MeshBuilder.buildTerrain(engine.world, 96)
+            }
             loadedWorldRev = engine.worldRevision
+            loadedTerrainGrid = desiredGrid
             smoothCamPos = snap.dronePos + Vec3(0f, 5f, 14f)
             smoothCamLook = snap.dronePos
             for (p in particles) p.active = false
@@ -404,8 +486,13 @@ class AerostrikeRenderer(
         val desiredW = max(320, (screenW * engine.settings.renderScale).toInt())
         val desiredH = max(180, (screenH * engine.settings.renderScale).toInt())
         if (desiredW != fboWidth || desiredH != fboHeight) initSceneFbo(desiredW, desiredH)
-        val desiredShadow = when (engine.settings.shadowQuality) { 2 -> 2048; 1 -> 1024; else -> 0 }
-        if (desiredShadow > 0 && desiredShadow != shadowSize) initShadowFbo(desiredShadow)
+        val desiredShadow = when {
+            engine.settings.shadowQuality == 0 -> 32
+            lowRamMode -> 512
+            engine.settings.shadowQuality == 2 -> 2048
+            else -> 1024
+        }
+        if (desiredShadow != shadowSize) initShadowFbo(desiredShadow)
 
         drainSimVfxEvents(snap)
         spawnPlatformTrails(snap)
@@ -417,15 +504,18 @@ class AerostrikeRenderer(
         val biome = engine.world.biome
         val hr = engine.timeHour
         val isGoldenBand = hr in 5.2f..7.2f || hr in 16.5f..19.8f
-        val activeSkyTex = when {
-            atm.nightFactor > 0.45f -> skyNight
-            snap.weather == WeatherType.STORM || snap.weather == WeatherType.OVERCAST || snap.weather == WeatherType.RAIN -> skyStorm
-            isGoldenBand && snap.weather == WeatherType.CLEAR -> skySunset
-            biome == BiomeType.COAST -> skyCoast
-            biome == BiomeType.DESERT -> skyDesert
-            biome == BiomeType.CITY -> skyCity
-            else -> skyMountain
+        val skyPath = when {
+            atm.nightFactor > 0.45f -> "textures/sky_night.jpg"
+            snap.weather == WeatherType.STORM || snap.weather == WeatherType.OVERCAST || snap.weather == WeatherType.RAIN -> "textures/sky_storm.jpg"
+            isGoldenBand && snap.weather == WeatherType.CLEAR -> "textures/sky_sunset.jpg"
+            biome == BiomeType.COAST -> "textures/sky_coast.jpg"
+            biome == BiomeType.DESERT -> "textures/sky_desert.jpg"
+            biome == BiomeType.CITY -> "textures/sky_city.jpg"
+            else -> "textures/sky_mountain.jpg"
         }
+        val lowSky = engine.settings.graphicsPreset == GraphicsPreset.PERFORMANCE || lowRamMode
+        val curSkyTex = ensureSkyTexture(skyPath, lowMem = lowSky)
+        ensureBiomeTerrainTextures(biome)
         val opticsInt = snap.opticsMode.ordinal
         val useShadow = if (engine.settings.shadowQuality > 0) 1 else 0
 
@@ -458,7 +548,7 @@ class AerostrikeRenderer(
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
-        bindTex(0, activeSkyTex)
+        bindTex(0, curSkyTex)
         skyShader.use()
         System.arraycopy(mView, 0, mViewNoTrans, 0, 16)
         mViewNoTrans[12] = 0f; mViewNoTrans[13] = 0f; mViewNoTrans[14] = 0f
@@ -479,16 +569,10 @@ class AerostrikeRenderer(
         GLES30.glDepthMask(true)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
 
-        // Real Anti-Tiled Poly Haven Aerial Photography Terrain
-        val tTex = when (biome) {
-            BiomeType.COAST -> intArrayOf(phCoastSandD, phCoastGrassD, phCliffRockD, phCoastSandN, phCliffRockN, phCoastSandR, phCliffRockR)
-            BiomeType.DESERT -> intArrayOf(phDesertSandD, phDesertCliffD, phDesertSandD, phDesertSandN, phDesertCliffN, phDesertSandR, phDesertCliffR)
-            BiomeType.CITY -> intArrayOf(phCityAsphaltD, phCityConcreteD, phCoastGrassD, phCityAsphaltN, phCityConcreteN, phCityAsphaltR, phCityConcreteR)
-            BiomeType.MOUNTAIN -> intArrayOf(phMtnGrassD, phMtnRockD, phMtnSnowD, phMtnGrassN, phMtnRockN, phMtnGrassR, phMtnRockR)
-        }
-        bindTex(0, shadowTex); bindTex(1, activeSkyTex)
-        bindTex(2, tTex[0]); bindTex(3, tTex[1]); bindTex(4, tTex[2])
-        bindTex(5, tTex[3]); bindTex(6, tTex[4]); bindTex(7, tTex[5]); bindTex(8, tTex[6])
+        // Real Anti-Tiled Poly Haven Aerial Photography Terrain (lazy active biome!)
+        bindTex(0, shadowTex); bindTex(1, curSkyTex)
+        bindTex(2, activeTerrainTex[0]); bindTex(3, activeTerrainTex[1]); bindTex(4, activeTerrainTex[2])
+        bindTex(5, activeTerrainTex[3]); bindTex(6, activeTerrainTex[4]); bindTex(7, activeTerrainTex[5]); bindTex(8, activeTerrainTex[6])
 
         terrainShader.use()
         terrainShader.setMat4("uVP", mVP)
@@ -603,7 +687,7 @@ class AerostrikeRenderer(
             cubeBottomMesh.draw()
         }
         val pAsset = playerPbrAsset(snap.airframe)
-        Mat4.trs(mModel, snap.dronePos, snap.droneRot, Vec3(1f, 1f, 1f))
+        Mat4.trs(mModel, snap.dronePos, snap.droneRot, unitScale)
         Mat4.multiply(mTemp, mLightVP, mModel)
         shadowShader.setMat4("uLightMVP", mTemp)
         pAsset.mesh.draw()
@@ -613,7 +697,7 @@ class AerostrikeRenderer(
             val uRot = if (u.type == NpcType.FIGHTER_JET || u.type == NpcType.WINGMAN) {
                 Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, u.rollRad)
             } else Quat.fromAxisAngle(Vec3.UP, if (u.type == NpcType.AA_TURRET) u.turretYawRad else u.yawRad)
-            Mat4.trs(mModel, u.pos, uRot, Vec3(1f, 1f, 1f))
+            Mat4.trs(mModel, u.pos, uRot, unitScale)
             Mat4.multiply(mTemp, mLightVP, mModel)
             shadowShader.setMat4("uLightMVP", mTemp)
             npcPbrAsset(u.type, u.faction).mesh.draw()
@@ -642,27 +726,10 @@ class AerostrikeRenderer(
         mesh.draw()
     }
 
-    private fun drawWheel(parentPos: Vec3, parentRot: Quat, lx: Float, ly: Float, lz: Float, radius: Float, width: Float, spinRad: Float, steerRad: Float) {
-        val wp = parentPos + parentRot.rotate(Vec3(lx, ly, lz))
-        val wRot = parentRot *
-            Quat.fromAxisAngle(Vec3.UP, steerRad) *
-            Quat.fromAxisAngle(Vec3.RIGHT, -spinRad) *
-            Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f)
-        Mat4.trs(mModel, wp, wRot, Vec3(radius * 2f, width, radius * 2f))
-        bindTex(2, texWheelHub)
-        litShader.setInt("uTexMode", 4)
-        litShader.setMat4("uModel", mModel)
-        litShader.setFloat("uMetallic", 0.35f)
-        litShader.setFloat("uRoughness", 0.62f)
-        litShader.setFloat("uEmissive", 0f)
-        litShader.setVec4("uColor", 1f, 1f, 1f, 1f)
-        wheelMesh.draw()
-    }
-
     private fun drawA3mWheel(wheelAsset: PbrAsset, parentPos: Vec3, parentRot: Quat, lx: Float, ly: Float, lz: Float, spinRad: Float, steerRad: Float) {
         val wp = parentPos + parentRot.rotate(Vec3(lx, ly, lz))
         val wRot = parentRot * Quat.fromAxisAngle(Vec3.UP, steerRad) * Quat.fromAxisAngle(Vec3.RIGHT, -spinRad)
-        Mat4.trs(mModel, wp, wRot, Vec3(1f, 1f, 1f))
+        Mat4.trs(mModel, wp, wRot, unitScale)
         drawPbr(wheelAsset, mModel, thermalHeat = 0.72f)
     }
 
@@ -707,7 +774,8 @@ class AerostrikeRenderer(
     private fun drawVehicleLights(pos: Vec3, rot: Quat, halfW: Float, frontZ: Float, rearZ: Float, yFront: Float, yRear: Float, nightFactor: Float, braking: Boolean, strobeBar: Boolean = false, timeSec: Float = 0f) {
         val headEm = 0.25f + nightFactor * 2.2f
         val tailEm = if (braking) 2.4f else (0.18f + nightFactor * 0.9f)
-        for (sx in floatArrayOf(-halfW, halfW)) {
+        for (i in 0..1) {
+            val sx = pairSign[i] * halfW
             Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, yFront, frontZ)), rot, Vec3(0.28f, 0.14f, 0.08f))
             drawSolidPart(cubeMesh, mModel, 1.0f, 0.96f, 0.82f, emissive = headEm)
             Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, yRear, rearZ)), rot, Vec3(0.28f, 0.14f, 0.08f))
@@ -722,20 +790,6 @@ class AerostrikeRenderer(
         }
     }
 
-    private fun drawSpinningProp(hubPos: Vec3, hubRot: Quat, blades: Int, length: Float, width: Float, spinRad: Float, discAlpha: Float = 0.14f) {
-        for (i in 0 until blades) {
-            val bRot = hubRot * Quat.fromAxisAngle(Vec3.UP, spinRad + i * (Math.PI.toFloat() / blades))
-            Mat4.trs(mModel, hubPos, bRot, Vec3(length, 0.025f, width))
-            drawSolidPart(cubeMesh, mModel, 0.12f, 0.13f, 0.15f, metal = 0.7f, rough = 0.35f)
-        }
-        if (discAlpha > 0.01f) {
-            GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-            Mat4.trs(mModel, hubPos, hubRot, Vec3(length, 0.012f, length))
-            drawSolidPart(wheelMesh, mModel, 0.78f, 0.84f, 0.90f, a = discAlpha, emissive = 0.05f)
-            GLES30.glDisable(GLES30.GL_BLEND)
-        }
-    }
-
     private fun drawAfterburnerNozzles(pos: Vec3, rot: Quat, nozX: Float, nozY: Float, nozZ: Float, spool: Float, abOn: Boolean, timeSec: Float) {
         if (spool < 0.15f) return
         val flicker = 0.90f + 0.14f * sin(timeSec * 52f)
@@ -743,7 +797,8 @@ class AerostrikeRenderer(
         val rad = if (abOn) 0.34f else 0.24f
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        for (sx in floatArrayOf(-nozX, nozX)) {
+        for (i in 0..1) {
+            val sx = pairSign[i] * nozX
             // Outer translucent fiery orange/amber plume sheath
             val coreP = pos + rot.rotate(Vec3(sx, nozY, nozZ + len * 0.44f))
             Mat4.trs(mModel, coreP, rot, Vec3(rad, rad * 0.92f, len * 0.56f))
@@ -870,7 +925,10 @@ class AerostrikeRenderer(
             }
         }
         Mat4.multiply(mVP, mProj, mView)
-        lastVpMatrix = mVP.clone()
+        val outBuf = if (vpToggle) vpOutA else vpOutB
+        vpToggle = !vpToggle
+        System.arraycopy(mVP, 0, outBuf, 0, 16)
+        lastVpMatrix = outBuf
     }
 
     private fun drawAirportRunwayAndLights(snap: RenderSnapshot) {
@@ -890,7 +948,9 @@ class AerostrikeRenderer(
         bindTex(2, phCityAsphaltD)
         Mat4.translateScale(mModel, Vec3(taxiX, ay + 0.04f, apt.cz), Vec3(14f, 0.12f, apt.lengthM - 16f))
         litShader.setMat4("uModel", mModel); cubeBottomMesh.draw()
-        for (kz in floatArrayOf(-apt.lengthM * 0.42f, 0f, apt.lengthM * 0.42f)) {
+        taxiTurnoffZ[0] = -apt.lengthM * 0.42f; taxiTurnoffZ[1] = 0f; taxiTurnoffZ[2] = apt.lengthM * 0.42f
+        for (ti in 0..2) {
+            val kz = taxiTurnoffZ[ti]
             Mat4.translateScale(mModel, Vec3((apt.cx + taxiX) * 0.5f, ay + 0.04f, apt.cz + kz), Vec3(kotlin.math.abs(apt.taxiwayOffsetX), 0.12f, 14f))
             litShader.setMat4("uModel", mModel); cubeBottomMesh.draw()
         }
@@ -904,13 +964,16 @@ class AerostrikeRenderer(
         val halfW = apt.widthM * 0.5f + 2.2f
         var z = apt.runwayNorthZ + 12f
         while (z <= apt.runwaySouthZ - 12f) {
-            for (sx in floatArrayOf(-halfW, halfW)) {
+            for (i in 0..1) {
+                val sx = pairSign[i] * halfW
                 Mat4.translateScale(mModel, Vec3(apt.cx + sx, ay + 0.55f, z), Vec3(0.55f, 0.55f, 0.55f))
                 drawSolidPart(boulderMesh, mModel, 1f, 0.96f, 0.84f, emissive = edgeEm)
             }
             z += 48f
         }
-        for (endZ in floatArrayOf(apt.runwaySouthZ - 1f, apt.runwayNorthZ + 1f)) {
+        endZPair[0] = apt.runwaySouthZ - 1f; endZPair[1] = apt.runwayNorthZ + 1f
+        for (ei in 0..1) {
+            val endZ = endZPair[ei]
             val stopZ = if (endZ > apt.cz) endZ + 3.5f else endZ - 3.5f
             for (tx in -3..3) {
                 Mat4.translateScale(mModel, Vec3(apt.cx + tx * 5.6f, ay + 0.52f, endZ), Vec3(0.65f, 0.5f, 0.65f))
@@ -960,7 +1023,7 @@ class AerostrikeRenderer(
     private fun drawSingleWorldBox(b: com.aerostrike.sim.core.world.WorldBox, snap: RenderSnapshot, dSq: Float, heroBldgDistSq: Float) {
         when (b.kind) {
             PropKind.LIGHTHOUSE -> {
-                Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), Vec3(1f, 1f, 1f))
+                Mat4.translateScale(mModel, Vec3(b.cx, b.baseY, b.cz), unitScale)
                 drawPbr(mdlLighthouse, mModel, thermalHeat = 0.26f)
                 val pulse = 0.7f + 0.4f * sin(snap.timeSec * 3.5f)
                 Mat4.translateScale(mModel, Vec3(b.cx, b.topY - 4.2f, b.cz), Vec3(3.0f, 3.0f, 3.0f))
@@ -1118,7 +1181,8 @@ class AerostrikeRenderer(
                 Mat4.trs(mModel, Vec3(p.x, p.y, p.z), lRot, Vec3(p.scale, p.scale, p.scale))
                 drawPbr(mdlLamp, mModel, thermalHeat = 0.18f)
                 if (snap.atmosphere.nightFactor > 0.2f) {
-                    for (sx in floatArrayOf(-2.2f, 2.2f)) {
+                    for (i in 0..1) {
+                        val sx = pairSign[i] * 2.2f
                         Mat4.trs(mModel, Vec3(p.x, p.y + 9.0f, p.z) + lRot.rotate(Vec3(sx, 0f, 0f)), lRot, Vec3(0.65f, 0.35f, 0.65f))
                         drawSolidPart(boulderMesh, mModel, 1.0f, 0.84f, 0.52f, emissive = 1.9f * snap.atmosphere.nightFactor)
                     }
@@ -1219,40 +1283,40 @@ class AerostrikeRenderer(
             when (u.type) {
                 NpcType.AA_TURRET -> {
                     // Planted armored base + independent rotating CC0 turret head around (0.10, 1.32, 0.91)!
-                    Mat4.trs(mModel, u.pos, Quat.IDENTITY, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, u.pos, Quat.IDENTITY, unitScale)
                     drawPbr(mdlAaBase, mModel, thermalHeat = 0.86f)
                     val headRot = Quat.fromAxisAngle(Vec3.UP, u.turretYawRad)
                     val rec = u.gunRecoil * 0.28f
                     val headPos = u.pos + Vec3(0.10f, 1.32f, 0.91f) + headRot.rotate(Vec3(0f, 0f, rec))
-                    Mat4.trs(mModel, headPos, headRot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, headPos, headRot, unitScale)
                     val em = if (u.isLocking || u.isEngaging) 0.35f else 0f
                     drawPbr(mdlAaHead, mModel, thermalHeat = 0.96f, emissive = em, tintR = if (u.isEngaging) 1.25f else 1f)
                 }
                 NpcType.RADAR_SITE -> {
-                    Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.turretYawRad), Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, u.pos, Quat.fromAxisAngle(Vec3.UP, u.turretYawRad), unitScale)
                     drawPbr(mdlRadar, mModel, thermalHeat = 0.90f)
                 }
                 NpcType.CONVOY_TRUCK -> {
                     val base = u.pos - Vec3(0f, 1.2f, 0f)
                     val rot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
-                    Mat4.trs(mModel, base, rot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, base, rot, unitScale)
                     drawPbr(mdlTruck, mModel, thermalHeat = 0.86f)
                     drawVehicleLights(base, rot, 0.88f, -3.52f, 3.52f, 1.15f, 1.0f, night, false)
                 }
                 NpcType.ENEMY_TANK -> {
                     val base = u.pos - Vec3(0f, 1.2f, 0f)
                     val hullRot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
-                    Mat4.trs(mModel, base, hullRot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, base, hullRot, unitScale)
                     drawPbr(mdlMbtHull, mModel, thermalHeat = 0.92f)
                     val turRot = Quat.fromAxisAngle(Vec3.UP, u.turretYawRad)
                     val turPos = base + hullRot.rotate(Vec3(-0.02f, 2.82f, -0.42f)) + turRot.rotate(Vec3(0f, 0f, u.gunRecoil * 0.42f))
-                    Mat4.trs(mModel, turPos, turRot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, turPos, turRot, unitScale)
                     drawPbr(mdlMbtTurret, mModel, thermalHeat = 0.96f, emissive = if (u.isEngaging) 0.25f else 0f)
                 }
                 NpcType.PATROL_BOAT -> {
                     val base = u.pos - Vec3(0f, 0.9f, 0f)
                     val rot = Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, 0f)
-                    Mat4.trs(mModel, base, rot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, base, rot, unitScale)
                     drawPbr(mdlWarship, mModel, thermalHeat = 0.90f)
                     val rRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.timeSec * 3.8f + u.id)
                     Mat4.trs(mModel, base + rot.rotate(Vec3(0f, 6.8f, -0.4f)), rRot, Vec3(3.4f, 0.24f, 0.36f))
@@ -1260,13 +1324,13 @@ class AerostrikeRenderer(
                 }
                 NpcType.INTERCEPT_DRONE -> {
                     val rot = Quat.fromAxisAngle(Vec3.UP, u.yawRad)
-                    Mat4.trs(mModel, u.pos, rot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, u.pos, rot, unitScale)
                     drawPbr(mdlStealth, mModel, thermalHeat = 0.96f, emissive = 0.08f)
                     drawAfterburnerNozzles(u.pos, rot, 0.73f, -0.32f, 5.15f, 0.72f, false, snap.timeSec)
                 }
                 NpcType.FIGHTER_JET -> {
                     val rot = Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, u.rollRad)
-                    Mat4.trs(mModel, u.pos, rot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, u.pos, rot, unitScale)
                     val asset = if (u.faction == Faction.PLAYER) mdlFighter else mdlStealth
                     drawPbr(asset, mModel, thermalHeat = 0.98f)
                     val isFgt = u.faction == Faction.PLAYER
@@ -1282,7 +1346,7 @@ class AerostrikeRenderer(
                 }
                 NpcType.WINGMAN -> {
                     val rot = Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, u.rollRad)
-                    Mat4.trs(mModel, u.pos, rot, Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, u.pos, rot, unitScale)
                     drawPbr(mdlFighter, mModel, thermalHeat = 0.82f)
                     drawAfterburnerNozzles(u.pos, rot, 0.50f, -0.38f, 4.92f, 0.68f, false, snap.timeSec)
                 }
@@ -1325,13 +1389,14 @@ class AerostrikeRenderer(
             val noseP = pos + rot.rotate(Vec3(0f, -0.78f - strutLen * 0.36f, noseZ))
             Mat4.trs(mModel, noseP, rot, Vec3(0.14f, strutLen, 0.14f))
             drawSolidPart(cylMesh, mModel, 0.72f, 0.75f, 0.78f, metal = 0.85f, rough = 0.28f)
-            Mat4.trs(mModel, pos + rot.rotate(Vec3(0f, wheelY, noseZ)), rot * Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f), Vec3(0.62f * ext, 0.20f, 0.62f * ext))
+            Mat4.trs(mModel, pos + rot.rotate(Vec3(0f, wheelY, noseZ)), rot * Quat.fromAxisAngle(axisZ, 1.5707963f), Vec3(0.62f * ext, 0.20f, 0.62f * ext))
             drawSolidPart(wheelMesh, mModel, 0.12f, 0.12f, 0.13f, metal = 0.15f, rough = 0.78f)
-            for (sx in floatArrayOf(-mainX, mainX)) {
+            for (i in 0..1) {
+                val sx = pairSign[i] * mainX
                 val mp = pos + rot.rotate(Vec3(sx, -0.74f - strutLen * 0.36f, mainZ))
                 Mat4.trs(mModel, mp, rot, Vec3(0.17f, strutLen, 0.17f))
                 drawSolidPart(cylMesh, mModel, 0.72f, 0.75f, 0.78f, metal = 0.85f, rough = 0.28f)
-                Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, wheelY, mainZ)), rot * Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f), Vec3(0.76f * ext, 0.26f, 0.76f * ext))
+                Mat4.trs(mModel, pos + rot.rotate(Vec3(sx, wheelY, mainZ)), rot * Quat.fromAxisAngle(axisZ, 1.5707963f), Vec3(0.76f * ext, 0.26f, 0.76f * ext))
                 drawSolidPart(wheelMesh, mModel, 0.12f, 0.12f, 0.13f, metal = 0.15f, rough = 0.78f)
             }
         }
@@ -1361,20 +1426,19 @@ class AerostrikeRenderer(
         val rot = snap.droneRot
         val night = snap.atmosphere.nightFactor
         val spin = snap.rotorSpinRad
-        Mat4.trs(mModel, pos, rot, Vec3(1f, 1f, 1f))
+        Mat4.trs(mModel, pos, rot, unitScale)
         drawPbr(playerPbrAsset(snap.airframe), mModel, thermalHeat = 0.88f)
 
         when (snap.airframe) {
             AirframeType.RECON_QUAD -> {
-                val props = arrayOf(
-                    Triple(mdlQuadPropFL, Vec3(-0.882f, 0.310f, -0.716f), 1f),
-                    Triple(mdlQuadPropFR, Vec3( 0.875f, 0.310f, -0.734f), -1f),
-                    Triple(mdlQuadPropRL, Vec3(-0.920f, 0.310f,  0.710f), -1f),
-                    Triple(mdlQuadPropRR, Vec3( 0.911f, 0.310f,  0.698f), 1f)
-                )
-                props.forEachIndexed { idx, (asset, hubLocal, dir) ->
+                for (idx in 0..3) {
+                    val hubLocal = quadPropOff[idx]
+                    val dir = quadPropDir[idx]
+                    val asset = when (idx) {
+                        0 -> mdlQuadPropFL; 1 -> mdlQuadPropFR; 2 -> mdlQuadPropRL; else -> mdlQuadPropRR
+                    }
                     val hp = pos + rot.rotate(hubLocal)
-                    Mat4.trs(mModel, hp, rot * Quat.fromAxisAngle(Vec3.UP, spin * dir), Vec3(1f, 1f, 1f))
+                    Mat4.trs(mModel, hp, rot * Quat.fromAxisAngle(Vec3.UP, spin * dir), unitScale)
                     drawPbr(asset, mModel, thermalHeat = 0.65f)
                     val isFront = hubLocal.z < 0f
                     Mat4.trs(mModel, hp - rot.rotate(Vec3(0f, 0.14f, 0f)), rot, Vec3(0.08f, 0.06f, 0.08f))
@@ -1387,7 +1451,7 @@ class AerostrikeRenderer(
                 drawTacticalMainRotor(mainHub, rot, 2.75f, spin)
                 // Clean subtle spinning blur disc flush on the sculpted tail rotor hub
                 val tailHub = pos + rot.rotate(Vec3(0.24f, 0.30f, 2.38f))
-                val tailPlane = rot * Quat.fromAxisAngle(Vec3(0f, 0f, 1f), 1.5707963f)
+                val tailPlane = rot * Quat.fromAxisAngle(axisZ, 1.5707963f)
                 GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
                 Mat4.trs(mModel, tailHub, tailPlane, Vec3(0.92f, 0.014f, 0.92f))
                 drawSolidPart(wheelMesh, mModel, 0.68f, 0.72f, 0.76f, a = 0.22f, emissive = 0.04f)
@@ -1400,13 +1464,14 @@ class AerostrikeRenderer(
                 val tiltVisual = (snap.nacelleTiltDeg / 90f) * 0.28f // subtle forward pitch accent preserving nacelle seal
                 val nacL = rot * Quat.fromAxisAngle(Vec3.RIGHT, -tiltVisual)
                 val nacR = rot * Quat.fromAxisAngle(Vec3.RIGHT, -tiltVisual)
-                Mat4.trs(mModel, lHub, nacL * Quat.fromAxisAngle(Vec3.UP, spin), Vec3(1f, 1f, 1f))
+                Mat4.trs(mModel, lHub, nacL * Quat.fromAxisAngle(Vec3.UP, spin), unitScale)
                 drawPbr(mdlVtolRotorL, mModel, thermalHeat = 0.68f)
-                Mat4.trs(mModel, rHub, nacR * Quat.fromAxisAngle(Vec3.UP, -spin), Vec3(1f, 1f, 1f))
+                Mat4.trs(mModel, rHub, nacR * Quat.fromAxisAngle(Vec3.UP, -spin), unitScale)
                 drawPbr(mdlVtolRotorR, mModel, thermalHeat = 0.68f)
                 GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-                for (hp in arrayOf(lHub, rHub)) {
-                    Mat4.trs(mModel, hp, nacL, Vec3(2.85f, 0.012f, 2.85f))
+                vtolHubTmp[0] = lHub; vtolHubTmp[1] = rHub
+                for (hi in 0..1) {
+                    Mat4.trs(mModel, vtolHubTmp[hi], nacL, Vec3(2.85f, 0.012f, 2.85f))
                     drawSolidPart(wheelMesh, mModel, 0.80f, 0.84f, 0.88f, a = 0.13f, emissive = 0.04f)
                 }
                 GLES30.glDisable(GLES30.GL_BLEND)
@@ -1414,7 +1479,7 @@ class AerostrikeRenderer(
             AirframeType.FIXED_REAPER -> {
                 // Real sculpted 4-blade pusher propeller spinning cleanly behind the V-tail!
                 val propHub = pos + rot.rotate(Vec3(0f, 0.06f, 2.98f))
-                Mat4.trs(mModel, propHub, rot * Quat.fromAxisAngle(Vec3.FORWARD, spin * 1.6f), Vec3(1f, 1f, 1f))
+                Mat4.trs(mModel, propHub, rot * Quat.fromAxisAngle(Vec3.FORWARD, spin * 1.6f), unitScale)
                 drawPbr(mdlFixedWingProp, mModel, thermalHeat = 0.72f)
                 val jetLen = 0.55f + snap.engineSpool * 1.4f
                 GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
@@ -1445,11 +1510,10 @@ class AerostrikeRenderer(
             AirframeType.LAND_BADGER -> {
                 // 8 real split PBR olive APC tires with Ackermann 4-wheel steering!
                 val steer = -snap.steeringAngle * 0.42f
-                val az = floatArrayOf(-1.78f, -0.58f, 0.62f, 1.82f)
                 for (i in 0 until 4) {
                     val sAng = if (i == 0) steer else if (i == 1) steer * 0.52f else 0f
-                    drawA3mWheel(mdlLandWheels[i * 2], pos, rot, -1.10f, 0.48f, az[i], snap.wheelSpinRad, sAng)
-                    drawA3mWheel(mdlLandWheels[i * 2 + 1], pos, rot, 1.10f, 0.48f, az[i], snap.wheelSpinRad, sAng)
+                    drawA3mWheel(mdlLandWheels[i * 2], pos, rot, -1.10f, 0.48f, apcAxleZ[i], snap.wheelSpinRad, sAng)
+                    drawA3mWheel(mdlLandWheels[i * 2 + 1], pos, rot, 1.10f, 0.48f, apcAxleZ[i], snap.wheelSpinRad, sAng)
                 }
                 drawVehicleLights(pos, rot, 0.92f, -2.92f, 2.92f, 1.15f, 1.25f, night, snap.braking)
             }
@@ -1458,7 +1522,7 @@ class AerostrikeRenderer(
                 val turRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.turretYawOffsetRad)
                 val rec = snap.gunRecoil * 0.48f
                 val turPos = pos + rot.rotate(Vec3(-0.02f, 2.82f, -0.42f)) + turRot.rotate(Vec3(0f, 0f, rec))
-                Mat4.trs(mModel, turPos, turRot, Vec3(1f, 1f, 1f))
+                Mat4.trs(mModel, turPos, turRot, unitScale)
                 drawPbr(mdlMbtTurret, mModel, thermalHeat = 0.94f)
                 if (snap.muzzleFlash > 0.08f) {
                     val mf = snap.muzzleFlash
@@ -1479,7 +1543,7 @@ class AerostrikeRenderer(
                 val turRot = rot * Quat.fromAxisAngle(Vec3.UP, snap.turretYawOffsetRad)
                 val rec = snap.gunRecoil * 0.22f
                 val turPos = pos + rot.rotate(Vec3(0f, 2.18f, -0.05f)) + turRot.rotate(Vec3(0f, 0f, rec))
-                Mat4.trs(mModel, turPos, turRot, Vec3(1f, 1f, 1f))
+                Mat4.trs(mModel, turPos, turRot, unitScale)
                 drawPbr(mdlJltvTurret, mModel, thermalHeat = 0.88f)
                 if (snap.muzzleFlash > 0.08f) {
                     val mf = snap.muzzleFlash
@@ -1531,8 +1595,8 @@ class AerostrikeRenderer(
         when (snap.airframe.category) {
             PlatformCategory.FIXED_WING -> {
                 if (snap.speedMs > 28f && rng.nextFloat() < 0.72f * density) {
-                    for (sx in floatArrayOf(-3.65f, 3.65f)) {
-                        val tip = pos + rot.rotate(Vec3(sx, 0.15f, 0.25f))
+                    for (i in 0..1) {
+                        val tip = pos + rot.rotate(Vec3(pairSign[i] * 3.65f, 0.15f, 0.25f))
                         spawnParticle(0, tip.x, tip.y, tip.z, 0f, 0.15f, 0f, 0.92f, 0.95f, 1f, 0.24f, 0.85f, 1.6f, 0.85f, 0f)
                     }
                 }
@@ -1548,8 +1612,8 @@ class AerostrikeRenderer(
                 val tipZ = if (isRaptor) 3.34f else 3.14f
                 // Wingtip contrails & LEX vortex ribbons on high-G turns / high speed!
                 if ((snap.speedMs > 46f || kotlin.math.abs(snap.gLoad) > 2.0f) && rng.nextFloat() < 0.92f * density) {
-                    for (sx in floatArrayOf(-tipX, tipX)) {
-                        val tip = pos + rot.rotate(Vec3(sx, tipY, tipZ))
+                    for (i in 0..1) {
+                        val tip = pos + rot.rotate(Vec3(pairSign[i] * tipX, tipY, tipZ))
                         spawnParticle(0, tip.x, tip.y, tip.z, 0f, 0.08f, 0f, 0.96f, 0.98f, 1f, 0.32f + (kotlin.math.abs(snap.gLoad) * 0.05f).coerceAtMost(0.35f), 0.95f, 2.2f, 1.55f, 0f)
                     }
                 }
@@ -1557,8 +1621,8 @@ class AerostrikeRenderer(
                     val nozX = if (isRaptor) 0.73f else 0.50f
                     val nozY = if (isRaptor) -0.32f else -0.38f
                     val nozZ = if (isRaptor) 5.15f else 4.92f
-                    for (sx in floatArrayOf(-nozX, nozX)) {
-                        val e = pos + rot.rotate(Vec3(sx, nozY, nozZ))
+                    for (i in 0..1) {
+                        val e = pos + rot.rotate(Vec3(pairSign[i] * nozX, nozY, nozZ))
                         spawnParticle(1, e.x, e.y, e.z, (rng.nextFloat()-0.5f)*1.2f, (rng.nextFloat()-0.5f)*1.2f, (rng.nextFloat()-0.5f)*1.2f, 1f, 0.64f, 0.24f, 0.72f, 1.4f, 2.8f, 0.22f, 0f)
                     }
                 }
@@ -1567,7 +1631,8 @@ class AerostrikeRenderer(
                 if (snap.speedMs > 2.5f && rng.nextFloat() < 0.85f * density) {
                     val stern = pos + rot.rotate(Vec3(0f, 0.35f, 3.8f))
                     spawnParticle(0, stern.x, stern.y, stern.z, (rng.nextFloat()-0.5f)*1.8f, 0.6f, (rng.nextFloat()-0.5f)*1.8f, 0.88f, 0.94f, 0.98f, 0.45f, 2.8f, 4.2f, 1.6f, 0.5f)
-                    for (sx in floatArrayOf(-1.35f, 1.35f)) {
+                    for (i in 0..1) {
+                        val sx = pairSign[i] * 1.35f
                         val bow = pos + rot.rotate(Vec3(sx, 0.40f, -2.8f))
                         spawnParticle(0, bow.x, bow.y, bow.z, sx*1.5f, 1.4f + rng.nextFloat(), 0f, 0.92f, 0.96f, 1f, 0.42f, 1.8f, 2.4f, 0.7f, 4f)
                     }
@@ -1576,8 +1641,8 @@ class AerostrikeRenderer(
             PlatformCategory.LAND_UGV -> {
                 if (snap.speedMs > 1.8f && rng.nextFloat() < 0.78f * density) {
                     val dc = if (engine.world.biome == BiomeType.DESERT) Vec3(0.84f, 0.68f, 0.46f) else Vec3(0.55f, 0.52f, 0.48f)
-                    for (sx in floatArrayOf(-1.2f, 1.2f)) {
-                        val rear = pos + rot.rotate(Vec3(sx, 0.35f, 2.4f))
+                    for (i in 0..1) {
+                        val rear = pos + rot.rotate(Vec3(pairSign[i] * 1.2f, 0.35f, 2.4f))
                         spawnParticle(0, rear.x, rear.y, rear.z, (rng.nextFloat()-0.5f)*1.2f, 1.1f + rng.nextFloat(), (rng.nextFloat()-0.5f)*1.2f, dc.x, dc.y, dc.z, 0.42f, 1.7f, 2.8f, 1.2f, 0.2f)
                     }
                 }
@@ -1599,8 +1664,8 @@ class AerostrikeRenderer(
                 NpcType.FIGHTER_JET, NpcType.WINGMAN -> {
                     val rotU = Quat.fromYawPitchRoll(u.yawRad, u.pitchRad, u.rollRad)
                     if (rng.nextFloat() < 0.65f * density) {
-                        for (sx in floatArrayOf(-4.2f, 4.2f)) {
-                            val tip = u.pos + rotU.rotate(Vec3(sx, -0.4f, 2.6f))
+                        for (i in 0..1) {
+                            val tip = u.pos + rotU.rotate(Vec3(pairSign[i] * 4.2f, -0.4f, 2.6f))
                             spawnParticle(0, tip.x, tip.y, tip.z, 0f, 0f, 0f, 0.94f, 0.96f, 1f, 0.24f, 1.1f, 2.6f, 2.1f, 0f)
                         }
                     }
@@ -1855,6 +1920,9 @@ class AerostrikeRenderer(
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, sceneColorTex, 0)
         GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_RENDERBUFFER, sceneDepthRb)
+        if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT16, w, h)
+        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 
@@ -1875,6 +1943,11 @@ class AerostrikeRenderer(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_TEXTURE_2D, shadowTex, 0)
+        if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE && size > 512) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            initShadowFbo(512)
+            return
+        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 

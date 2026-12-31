@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 class WorldChunkStreamer(
     private val world: BiomeWorld,
     val chunkSizeM: Float = 160f,
-    val activeRadiusChunks: Int = 5
+    @Volatile var activeRadiusChunks: Int = 4
 ) {
     private data class ChunkData(
         val key: Long,
@@ -28,7 +28,7 @@ class WorldChunkStreamer(
         val props: List<SceneryProp>
     )
 
-    private val loadedChunks = HashMap<Long, ChunkData>(160)
+    private val loadedChunks = HashMap<Long, ChunkData>(128)
     private var lastPlayerCx = Int.MIN_VALUE
     private var lastPlayerCz = Int.MIN_VALUE
 
@@ -39,6 +39,15 @@ class WorldChunkStreamer(
         private set
 
     val loadedChunkCount: Int get() = loadedChunks.size
+
+    fun setRadius(radiusChunks: Int) {
+        val clamped = radiusChunks.coerceIn(2, 6)
+        if (clamped != activeRadiusChunks) {
+            activeRadiusChunks = clamped
+            lastPlayerCx = Int.MIN_VALUE
+            lastPlayerCz = Int.MIN_VALUE
+        }
+    }
 
     fun reset() {
         loadedChunks.clear()

@@ -13,5 +13,11 @@ All 12 photographic PBR map sets (36 `ph_*_{diff,nor,rough}.jpg` maps) and **7 c
 - **2K Pure-Sky Cloud & Sun Panoramas:** `kloofendal_48d_partly_cloudy_puresky` (`sky_coast`), `kloofendal_43d_clear_puresky` (`sky_desert`), `kloofendal_38d_partly_cloudy_puresky` (`sky_city`), `citrus_orchard_puresky` (`sky_mountain`), `industrial_sunset_02_puresky` (`sky_sunset`), `overcast_soil_puresky` (`sky_storm`), `kloppenheim_02_puresky` (`sky_night`)
 
 ## Custom Utility Assets & Audio
-- **VFX & Utility Sprites:** `runway.jpg` (512×2048 FAA/ICAO runway `36`/`18` markings blended over Poly Haven `aerial_asphalt_01`), `helipad.jpg`, `wheel_hub.jpg` (machined 6-spoke military wheel/tire face), `water_n.png`, `smoke_puff.png`, `fire_puff.png`, `shockwave_ring.png` (created for AEROSTRIKE)
-- **Audio (`app/src/main/assets/audio/*.wav`):** Procedurally synthesized 16-bit 44.1 kHz PCM sound effects paired with real-time `AudioTrack` per-platform propulsion synthesis (including twin-jet turbofan roar & afterburner crackle).
+- **VFX & Utility Sprites:** `runway.jpg` (512×2048 FAA/ICAO runway `36`/`18` markings blended over Poly Haven `aerial_asphalt_01`), `helipad.jpg`, `water_n.png`, `smoke_puff.png`, `fire_puff.png`, `shockwave_ring.png` (created for AEROSTRIKE)
+- **SFX Audio (`app/src/main/assets/audio/sfx_*.wav`):** Procedurally synthesized 16-bit 44.1 kHz PCM sound effects paired with real-time `AudioTrack` per-platform propulsion synthesis (including twin-jet turbofan roar & afterburner crackle).
+- **Adaptive Music (`app/src/main/assets/audio/music_*.ogg`, CC0 1.0 Public Domain via [OpenGameArt](https://opengameart.org/)):**
+  - `music_menu.ogg` — [Calm Ambient 1 (Synthwave 4K)](https://opengameart.org/content/calm-ambient-1-synthwave-4k) (CC0, looped & loudness-normalized to `-17 LUFS`)
+  - `music_flight.ogg` — [Action Track](https://opengameart.org/content/action-track) (CC0, looped & Vorbis-encoded for streaming)
+  - `music_combat.ogg` — [Airport Attack](https://opengameart.org/content/airport-attack) (CC0, looped & Vorbis-encoded for streaming)
+- **Tactical Radio Voice Callouts (`app/src/main/assets/audio/vo_*.wav`, MIT License):**
+  - 16 concise aviation/AWACS voice callouts (`vo_armed`, `vo_safe`, `vo_takeoff`, `vo_airborne`, `vo_afterburner`, `vo_bomb`, `vo_flares`, `vo_kill`, `vo_gate`, `vo_lock`, `vo_stall`, `vo_pullup`, `vo_damage`, `vo_bingo`, `vo_complete`, `vo_failed`) synthesized with **[Piper TTS](https://github.com/rhasspy/piper)** using the MIT-licensed **`en_US-ryan-low`** neural voice model and processed through a custom VHF aviation radio DSP chain (320–3200 Hz bandpass, compression, PTT mic click, static floor & squelch tail).

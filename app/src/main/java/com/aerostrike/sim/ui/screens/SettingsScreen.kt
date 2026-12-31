@@ -295,6 +295,12 @@ fun SettingsScreen(
                         SliderRow("UI Feedback Clicks", "${(settings.uiVolume * 100).roundToInt()}%", settings.uiVolume, 0f..1f) {
                             onUpdateSettings(settings.copy(uiVolume = it))
                         }
+                        SliderRow("Music Soundtrack", "${(settings.musicVolume * 100).roundToInt()}%", settings.musicVolume, 0f..1f) {
+                            onUpdateSettings(settings.copy(musicVolume = it))
+                        }
+                        SliderRow("Radio Voice (AWACS)", "${(settings.voiceVolume * 100).roundToInt()}%", settings.voiceVolume, 0f..1f) {
+                            onUpdateSettings(settings.copy(voiceVolume = it))
+                        }
                     }
 
                     SettingsTab.SIMULATION -> {

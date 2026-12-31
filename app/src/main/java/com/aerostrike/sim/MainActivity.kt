@@ -477,6 +477,26 @@ class MainActivity : ComponentActivity() {
         glView?.onPause()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                renderer.requestTrimMemory(aggressive = true)
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                renderer.requestTrimMemory(aggressive = false)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        gyro.stop()
+        audio.release()
+        super.onDestroy()
+    }
+
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)

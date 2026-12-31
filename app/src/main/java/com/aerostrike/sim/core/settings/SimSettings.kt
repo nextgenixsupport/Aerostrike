@@ -361,6 +361,8 @@ data class SimSettings(
     val environmentVolume: Float = 0.65f,
     val alertsVolume: Float = 0.85f,
     val uiVolume: Float = 0.55f,
+    val musicVolume: Float = 0.42f,
+    val voiceVolume: Float = 0.90f,
 
     // Simulation & Realism
     val windEnabled: Boolean = true,
@@ -389,6 +391,8 @@ data class SimSettings(
         environmentVolume = environmentVolume.coerceIn(0f, 1f),
         alertsVolume = alertsVolume.coerceIn(0f, 1f),
         uiVolume = uiVolume.coerceIn(0f, 1f),
+        musicVolume = musicVolume.coerceIn(0f, 1f),
+        voiceVolume = voiceVolume.coerceIn(0f, 1f),
         aiAggression = aiAggression.coerceIn(0.1f, 1.0f),
         friendlyAiCount = friendlyAiCount.coerceIn(0, 3),
         enemyAiDensity = enemyAiDensity.coerceIn(0f, 1.0f)
@@ -461,6 +465,8 @@ data class SimSettings(
             "environmentVolume" to fmt(environmentVolume),
             "alertsVolume" to fmt(alertsVolume),
             "uiVolume" to fmt(uiVolume),
+            "musicVolume" to fmt(musicVolume),
+            "voiceVolume" to fmt(voiceVolume),
             "windEnabled" to windEnabled.toString(),
             "batteryDrainEnabled" to batteryDrainEnabled.toString(),
             "crashDamageEnabled" to crashDamageEnabled.toString(),
@@ -534,6 +540,8 @@ data class SimSettings(
                 environmentVolume = flt("environmentVolume", d.environmentVolume),
                 alertsVolume = flt("alertsVolume", d.alertsVolume),
                 uiVolume = flt("uiVolume", d.uiVolume),
+                musicVolume = flt("musicVolume", d.musicVolume),
+                voiceVolume = flt("voiceVolume", d.voiceVolume),
                 windEnabled = bool("windEnabled", d.windEnabled),
                 batteryDrainEnabled = bool("batteryDrainEnabled", d.batteryDrainEnabled),
                 crashDamageEnabled = bool("crashDamageEnabled", d.crashDamageEnabled),
