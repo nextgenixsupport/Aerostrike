@@ -68,24 +68,32 @@ void main() {
     float sunAmt = max(dot(dir, sDir), 0.0);
 
     // Crisp 2048x1024 photographic Poly Haven pure-sky panorama with gentle cloud drift!
-    float drift = uTime * 0.00055;
+    float drift = uTime * 0.00045;
     vec3 envPhoto = sampleEquirect(dir, drift);
-    vec3 atmos = mix(srgbToLin(uSkyHorizon), srgbToLin(uSkyZenith), pow(h, 0.52));
+    vec3 atmos = mix(srgbToLin(uSkyHorizon), srgbToLin(uSkyZenith), pow(h, 0.56));
 
-    // Preserve vivid natural blue sky & bright sunlit clouds on clear days; tint heavily only in storm/fog/night!
-    float weatherTint = clamp((uCloudCov - 0.30) * 1.15 + uNightFactor * 0.70, 0.0, 0.78);
-    vec3 col = mix(envPhoto * 1.08, envPhoto * mix(vec3(1.0), atmos * 1.35, 0.58), weatherTint);
-    // Subtle horizon aerial blend so distant terrain melts naturally into sky photo
-    col = mix(col, mix(envPhoto, atmos, 0.45), (1.0 - smoothstep(0.0, 0.11, h)) * 0.52);
+    // Preserve vivid natural blue sky & bright sunlit clouds on clear days; keep night sky deep midnight navy!
+    float weatherTint = clamp((uCloudCov - 0.35) * 1.15, 0.0, 0.72);
+    float nightGain = mix(1.0, 0.14, uNightFactor);
+    vec3 col = mix(envPhoto * 0.86, envPhoto * mix(vec3(1.0), atmos * 1.08, 0.58), weatherTint) * nightGain;
+    // Slight clear-day saturation lift so azure sky stays crisp after ACES tone mapping
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = max(mix(vec3(lum), col, mix(1.24, 1.0, max(weatherTint, uNightFactor))), vec3(0.0));
+    // Fade only below the horizon (dir.y < 0) so downward chase cameras never show a blurry upside-down cloud mirror
+    float nadirFade = 1.0 - smoothstep(-0.22, 0.04, dir.y);
+    vec3 horizonHaze = srgbToLin(uSkyHorizon) * mix(0.86, 0.06, uNightFactor);
+    col = mix(col, horizonHaze, nadirFade * 0.88);
+    // Keep subtle horizon aerial seam right at dir.y == 0 without washing out horizon cumulus clouds
+    col = mix(col, horizonHaze, (1.0 - smoothstep(-0.02, 0.05, dir.y)) * 0.24);
 
-    // Sharp photorealistic solar disc + warm Mie atmospheric corona
-    float clearSun = (1.0 - uCloudCov * 0.75) * (1.0 - uNightFactor * 0.92);
-    col += srgbToLin(uSunColor) * (pow(sunAmt, 12.0) * 0.18 + pow(sunAmt, 96.0) * 0.48 + pow(sunAmt, 900.0) * 4.2) * clearSun;
+    // Subtle atmospheric Mie solar corona aligned with the real sky sun (no fake sun punching through storms/double disc!)
+    float clearSun = pow(clamp(1.0 - uCloudCov, 0.0, 1.0), 3.0) * (1.0 - uNightFactor * 0.96);
+    col += srgbToLin(uSunColor) * (pow(sunAmt, 16.0) * 0.12 + pow(sunAmt, 96.0) * 0.14) * clearSun;
 
     if (uOpticsMode == 1 || uOpticsMode == 2) {
         col = vec3(dot(col, vec3(0.299, 0.587, 0.114)) * 0.16);
     } else {
-        col = pow(acesToneMap(col * 1.16), vec3(1.0 / 2.2));
+        col = pow(acesToneMap(col * 1.00), vec3(1.0 / 2.2));
     }
     FragColor = vec4(col, 1.0);
 }

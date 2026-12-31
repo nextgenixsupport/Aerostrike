@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
             var selectedBiome by remember { mutableStateOf(BiomeType.COAST) }
             var selectedAirframe by remember { mutableStateOf(AirframeType.RECON_QUAD) }
             var selectedWeather by remember { mutableStateOf(WeatherType.CLEAR) }
-            var selectedTime by remember { mutableStateOf(TimeOfDayPreset.GOLDEN) }
+            var selectedTime by remember { mutableStateOf(TimeOfDayPreset.NOON) }
             var selectedMission by remember { mutableStateOf(MissionCatalog.missions.first()) }
             var selectedTraining by remember { mutableStateOf(MissionCatalog.trainingDrills.first()) }
 

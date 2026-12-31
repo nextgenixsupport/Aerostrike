@@ -177,7 +177,7 @@ fun MainMenuScreen(
                                 .border(1.dp, AeroPalette.OutlineStrong, RoundedCornerShape(3.dp))
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         ) {
-                            Text("v5.0", style = AeroType.TelemetrySmall, color = hc.primary)
+                            Text("v6.0", style = AeroType.TelemetrySmall, color = hc.primary)
                         }
                     }
                     Text("MULTI-DOMAIN COMBAT SIMULATOR", style = AeroType.LabelCaps.copy(fontSize = 11.sp), color = AeroPalette.OnSurfaceMuted)

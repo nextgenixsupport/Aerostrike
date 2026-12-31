@@ -37,7 +37,7 @@ object AtmosphereSolver {
         val solarAngle = ((timeHour - 6f) / 12f) * Math.PI.toFloat()
         val sunElev = sin(solarAngle)
         val sunHoriz = cos(solarAngle)
-        val rawSun = Vec3(sunHoriz * 0.85f, sunElev.coerceAtLeast(-0.35f), -0.45f).normalized()
+        val rawSun = Vec3(sunHoriz * 0.85f, sunElev.coerceAtLeast(-0.35f), 0.45f).normalized()
         val lightDir = if (sunElev > 0.04f) rawSun else Vec3(-rawSun.x, 0.45f, -rawSun.z).normalized()
 
         val dayFactor = ((sunElev + 0.10f) / 0.42f).coerceIn(0f, 1f)
@@ -45,15 +45,15 @@ object AtmosphereSolver {
         val nightFactor = (1f - dayFactor).pow(1.4f)
 
         // Base clear sky gradients (Rayleigh/Mie approximation)
-        var zenith = lerpColor(Vec3(0.03f, 0.05f, 0.11f), Vec3(0.14f, 0.36f, 0.72f), dayFactor)
-        var horizon = lerpColor(Vec3(0.06f, 0.09f, 0.17f), Vec3(0.58f, 0.75f, 0.90f), dayFactor)
+        var zenith = lerpColor(Vec3(0.03f, 0.05f, 0.11f), Vec3(0.11f, 0.34f, 0.78f), dayFactor)
+        var horizon = lerpColor(Vec3(0.06f, 0.09f, 0.17f), Vec3(0.56f, 0.74f, 0.90f), dayFactor)
         horizon = lerpColor(horizon, Vec3(0.95f, 0.50f, 0.25f), sunsetBand * 0.72f)
         zenith = lerpColor(zenith, Vec3(0.28f, 0.22f, 0.42f), sunsetBand * 0.45f)
 
         var sunCol = lerpColor(Vec3(0.35f, 0.48f, 0.78f), Vec3(1.0f, 0.96f, 0.88f), dayFactor)
         sunCol = lerpColor(sunCol, Vec3(1.0f, 0.58f, 0.30f), sunsetBand * 0.80f)
         var sunInt = (0.28f + dayFactor * 1.15f)
-        var ambCol = lerpColor(Vec3(0.10f, 0.14f, 0.22f), Vec3(0.36f, 0.43f, 0.52f), dayFactor)
+        var ambCol = lerpColor(Vec3(0.10f, 0.14f, 0.22f), Vec3(0.38f, 0.46f, 0.56f), dayFactor)
 
         // Biome atmospheric tint
         when (biome) {
@@ -74,14 +74,14 @@ object AtmosphereSolver {
         }
 
         // Weather modulation
-        var cloudCov = 0.28f
+        var cloudCov = 0.20f
         var precip = 0f
-        var fogDens = 0.00048f
+        var fogDens = 0.00032f
 
         when (weather) {
             WeatherType.CLEAR -> {
-                cloudCov = 0.24f
-                fogDens = 0.00042f
+                cloudCov = 0.14f
+                fogDens = 0.00028f
             }
             WeatherType.OVERCAST -> {
                 val overcastTone = lerpColor(Vec3(0.08f, 0.10f, 0.13f), Vec3(0.55f, 0.60f, 0.66f), dayFactor)
