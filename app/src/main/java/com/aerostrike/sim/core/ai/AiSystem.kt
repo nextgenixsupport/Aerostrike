@@ -26,7 +26,8 @@ enum class NpcType(
     ENEMY_TANK("BATTLE TANK", 145f, 500, 5.4f, true, hitCenterY = 2.0f, hitHalfH = 2.6f),
     PATROL_BOAT("PATROL BOAT", 105f, 450, 7.6f, true, hitCenterY = 1.8f, hitHalfH = 2.4f),
     INTERCEPT_DRONE("INTERCEPTOR", 42f, 300, 3.0f, true, hitCenterY = 0.2f, hitHalfH = 1.8f),
-    WINGMAN("WINGMAN", 140f, 0, 2.2f, true, hitCenterY = 0.2f, hitHalfH = 1.6f),
+    FIGHTER_JET("FIGHTER JET", 115f, 650, 5.8f, true, hitCenterY = 0.3f, hitHalfH = 2.6f),
+    WINGMAN("WINGMAN", 140f, 0, 4.4f, true, hitCenterY = 0.2f, hitHalfH = 2.0f),
     TARGET_BUOY("RANGE TGT", 30f, 150, 5.5f, true, hitCenterY = 1.6f, hitHalfH = 2.6f)
 }
 
@@ -47,9 +48,12 @@ data class NpcUnit(
     var vel: Vec3 = Vec3.ZERO,
     var yawRad: Float = 0f,
     var pitchRad: Float = 0f,
+    var rollRad: Float = 0f,
     var turretYawRad: Float = 0f,
     var wheelSpinRad: Float = 0f,
     var gunRecoil: Float = 0f,
+    var afterburnerOn: Boolean = false,
+    var flareTimer: Float = 0f,
     var hp: Float = type.maxHp,
     var state: AiState = AiState.PATROL,
     var lockTimer: Float = 0f,
@@ -128,7 +132,8 @@ class AiSystem {
         playerAlive: Boolean,
         world: BiomeWorld,
         ballistics: BallisticsSystem,
-        aggression: Float
+        aggression: Float,
+        playerFlaresActive: Boolean = false
     ): AiThreatStatus {
         var anyLock = false
         var anyEngage = false
@@ -136,19 +141,22 @@ class AiSystem {
         var nearestDir = 0f
         var lockId = -1
 
+        val effectivePlayerAlive = playerAlive && !playerFlaresActive
+
         for (i in units.indices) {
             val u = units[i]
             if (!u.alive) continue
             if (u.gunRecoil > 0f) u.gunRecoil = (u.gunRecoil - dt * 4.5f).coerceAtLeast(0f)
+            if (u.flareTimer > 0f) u.flareTimer = (u.flareTimer - dt).coerceAtLeast(0f)
 
             val toPlayer = playerPos - u.pos
             val dist = toPlayer.length()
 
             when (u.type) {
-                NpcType.AA_TURRET -> updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression, 320f)
+                NpcType.AA_TURRET -> updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, effectivePlayerAlive, world, ballistics, aggression, 320f)
                 NpcType.RADAR_SITE -> {
                     u.turretYawRad += dt * 1.4f
-                    if (playerAlive && dist < 440f && world.hasLineOfSight(u.pos + Vec3(0f, 8f, 0f), playerPos, 12)) {
+                    if (effectivePlayerAlive && dist < 440f && world.hasLineOfSight(u.pos + Vec3(0f, 8f, 0f), playerPos, 12)) {
                         u.state = AiState.ALERT
                     } else {
                         u.state = AiState.PATROL
@@ -158,11 +166,12 @@ class AiSystem {
                 NpcType.ENEMY_TANK -> {
                     updateTruck(u, dt, world, 6.6f)
                     if (u.faction == Faction.ENEMY) {
-                        updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression * 0.85f, 340f)
+                        updateTurret(u, dt, toPlayer, dist, playerPos, playerVel, effectivePlayerAlive, world, ballistics, aggression * 0.85f, 340f)
                     }
                 }
-                NpcType.PATROL_BOAT -> updateBoat(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression)
-                NpcType.INTERCEPT_DRONE -> updateInterceptor(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, playerAlive, world, ballistics, aggression)
+                NpcType.PATROL_BOAT -> updateBoat(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, effectivePlayerAlive, world, ballistics, aggression)
+                NpcType.INTERCEPT_DRONE -> updateInterceptor(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, effectivePlayerAlive, world, ballistics, aggression)
+                NpcType.FIGHTER_JET -> updateFighterJet(u, dt, timeSec, toPlayer, dist, playerPos, playerVel, effectivePlayerAlive, world, ballistics, aggression)
                 NpcType.WINGMAN -> updateWingman(u, dt, timeSec, playerPos, world, ballistics)
                 NpcType.TARGET_BUOY -> {
                     if (world.hasWater && world.heightAt(u.pos.x, u.pos.z) < world.waterLevel) {
@@ -381,26 +390,110 @@ class AiSystem {
         }
     }
 
+    private fun updateFighterJet(
+        u: NpcUnit, dt: Float, timeSec: Float, toPlayer: Vec3, dist: Float,
+        playerPos: Vec3, playerVel: Vec3, playerAlive: Boolean,
+        world: BiomeWorld, ballistics: BallisticsSystem, aggression: Float
+    ) {
+        val prevYaw = u.yawRad
+        val cruiseSpd = if (u.faction == Faction.PLAYER) 68f else (62f + aggression * 28f)
+        var targetDir: Vec3
+        val altBase = world.airport.elevationY + 95f + (u.id % 3) * 32f
+
+        if (u.hp < u.type.maxHp * 0.55f && u.flareTimer <= 0f) {
+            u.flareTimer = 2.6f // Deploy decoy flare burst when damaged!
+        }
+
+        if (u.faction == Faction.ENEMY && playerAlive && dist < 1100f) {
+            // Sweeping dogfight pursuit / wide turn radius!
+            val toP = toPlayer.normalized()
+            val flank = Vec3(-toP.z, 0f, toP.x) * (if (u.id % 2 == 0) 1f else -1f)
+            val passWeight = if (dist < 190f) -0.45f else 0.72f
+            val altErr = ((playerPos.y + 18f) - u.pos.y).coerceIn(-60f, 60f) * 0.015f
+            targetDir = (toP * passWeight + flank * 0.65f + Vec3(0f, altErr, 0f)).normalized()
+            u.afterburnerOn = dist > 320f || u.hp < u.type.maxHp * 0.6f
+
+            if (dist < 420f && world.hasLineOfSight(u.pos, playerPos, 10)) {
+                val nose = Vec3(-sin(u.yawRad), sin(u.pitchRad), -cos(u.yawRad)).normalized()
+                if (nose.dot(toP) > 0.80f) {
+                    u.state = AiState.ENGAGE
+                    u.fireTimer -= dt
+                    if (u.fireTimer <= 0f) {
+                        val bSpd = 260f
+                        val lead = playerPos + playerVel * (dist / bSpd * 0.35f)
+                        val shotDir = (lead - u.pos).normalized()
+                        ballistics.fireEnemyBullet(u.pos + shotDir * 6f, shotDir * bSpd, 6.0f, u.id)
+                        u.fireTimer = 0.55f + (1f - aggression) * 0.45f
+                    }
+                } else {
+                    u.state = AiState.LOCKING
+                }
+            } else {
+                u.state = AiState.ALERT
+            }
+        } else {
+            // Airport racetrack holding pattern around home runway!
+            val apt = world.airport
+            val ang = timeSec * 0.24f + u.id * 1.75f
+            val rx = 380f + (u.id % 2) * 140f
+            val rz = 560f + (u.id % 2) * 160f
+            val wp = Vec3(apt.cx + cos(ang) * rx, altBase + sin(ang * 2f) * 18f, apt.cz + sin(ang) * rz)
+            targetDir = (wp - u.pos).normalized()
+            u.afterburnerOn = false
+            u.state = AiState.PATROL
+        }
+
+        // Terrain & skyscraper clearance pull-up
+        val groundAhead = world.supportHeightBelow(u.pos + targetDir * 95f, timeSec)
+        if (u.pos.y < groundAhead + 42f) {
+            targetDir = (targetDir + Vec3(0f, 0.9f, 0f)).normalized()
+        }
+
+        val desiredYaw = atan2(-targetDir.x, -targetDir.z)
+        var dYaw = desiredYaw - u.yawRad
+        while (dYaw > Math.PI) dYaw -= (Math.PI * 2.0).toFloat()
+        while (dYaw < -Math.PI) dYaw += (Math.PI * 2.0).toFloat()
+        val maxTurnRate = 0.92f // realistic ~53 deg/s combat jet turn rate
+        val yawRate = (dYaw * 2.1f).coerceIn(-maxTurnRate, maxTurnRate)
+        u.yawRad += yawRate * dt
+
+        val targetPitch = kotlin.math.asin(targetDir.y.coerceIn(-0.48f, 0.52f))
+        u.pitchRad += (targetPitch - u.pitchRad) * (dt * 3.5f).coerceIn(0f, 1f)
+
+        val spd = cruiseSpd * (if (u.afterburnerOn) 1.32f else 1.0f)
+        // Exact coordinated bank angle: tan(bank) = v * omega / g (negative roll = right wing down turning right!)
+        val targetRoll = kotlin.math.atan((spd * yawRate) / 9.81f).coerceIn(-1.25f, 1.25f)
+        u.rollRad += (targetRoll - u.rollRad) * (dt * 4.2f).coerceIn(0f, 1f)
+
+        val fwd = Vec3(-sin(u.yawRad) * cos(u.pitchRad), sin(u.pitchRad), -cos(u.yawRad) * cos(u.pitchRad)).normalized()
+        u.vel = u.vel.lerp(fwd * spd, (dt * 2.6f).coerceIn(0f, 1f))
+        u.pos = u.pos + u.vel * dt
+        val curFloor = world.supportHeightBelow(u.pos, timeSec) + 22f
+        if (u.pos.y < curFloor) u.pos = Vec3(u.pos.x, curFloor, u.pos.z)
+        if (u.vel.lengthXZ() < 1f && u.yawRad != prevYaw) u.vel = fwd * spd
+    }
+
     private fun updateWingman(
         u: NpcUnit, dt: Float, timeSec: Float, playerPos: Vec3,
         world: BiomeWorld, ballistics: BallisticsSystem
     ) {
+        val prevYaw = u.yawRad
         val offset = Vec3(
-            if (u.id % 2 == 0) 20f else -20f,
-            4f + sin(timeSec * 0.8f + u.id) * 1.8f,
-            18f
+            if (u.id % 2 == 0) 24f else -24f,
+            5f + sin(timeSec * 0.8f + u.id) * 2.0f,
+            22f
         )
         val anchor = playerPos + offset
         val err = anchor - u.pos
-        val desired = if (err.length() > 4f) err.normalized() * min(32f, err.length() * 1.8f) else Vec3.ZERO
+        val desired = if (err.length() > 4f) err.normalized() * min(78f, err.length() * 2.2f) else Vec3.ZERO
         u.vel = u.vel.lerp(desired, (dt * 3f).coerceIn(0f, 1f))
         u.pos = u.pos + u.vel * dt
-        val floorY = world.supportHeightBelow(u.pos, timeSec) + 6f
+        val floorY = world.supportHeightBelow(u.pos, timeSec) + 8f
         if (u.pos.y < floorY) u.pos = Vec3(u.pos.x, floorY, u.pos.z)
 
         // Opportunistic cover fire against nearest enemy
         var target: NpcUnit? = null
-        var bestD = 300f
+        var bestD = 360f
         for (j in units.indices) {
             val e = units[j]
             if (e.faction == Faction.ENEMY && e.alive) {
@@ -417,12 +510,18 @@ class AiSystem {
             u.yawRad = atan2(-dir.x, -dir.z)
             u.fireTimer -= dt
             if (u.fireTimer <= 0f) {
-                ballistics.fireFriendlyBullet(u.pos + dir * 2f, dir * 265f + u.vel * 0.2f, 16f, u.id)
-                u.fireTimer = 0.65f
+                ballistics.fireFriendlyBullet(u.pos + dir * 3f, dir * 280f + u.vel * 0.2f, 18f, u.id)
+                u.fireTimer = 0.62f
             }
         } else if (u.vel.lengthXZ() > 1f) {
             u.yawRad = atan2(-u.vel.x, -u.vel.z)
         }
+        var dYaw = u.yawRad - prevYaw
+        while (dYaw > Math.PI) dYaw -= (Math.PI * 2.0).toFloat()
+        while (dYaw < -Math.PI) dYaw += (Math.PI * 2.0).toFloat()
+        val yawRate = (dYaw / dt.coerceAtLeast(0.001f)).coerceIn(-0.9f, 0.9f)
+        val rollTarget = kotlin.math.atan((u.vel.length() * yawRate) / 9.81f).coerceIn(-0.9f, 0.9f)
+        u.rollRad += (rollTarget - u.rollRad) * (dt * 4f).coerceIn(0f, 1f)
     }
 
     private fun min(a: Float, b: Float) = if (a < b) a else b

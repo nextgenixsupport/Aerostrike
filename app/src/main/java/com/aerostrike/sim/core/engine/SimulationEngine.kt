@@ -74,7 +74,10 @@ data class UnitSnapshot(
     val isEngaging: Boolean,
     val isObjective: Boolean,
     val wheelSpinRad: Float = 0f,
-    val gunRecoil: Float = 0f
+    val gunRecoil: Float = 0f,
+    val rollRad: Float = 0f,
+    val afterburnerOn: Boolean = false,
+    val flareActive: Boolean = false
 )
 
 data class ProjectileSnapshot(val pos: Vec3, val prevPos: Vec3, val isEnemy: Boolean)
@@ -129,7 +132,7 @@ data class RenderSnapshot(
     val alertBanner: String?,
     val alertSeverity: Int,
     val activeMissionCode: String,
-    // Individual 5-platform telemetry & animation state
+    // Individual platform telemetry & animation state
     val nacelleTiltDeg: Float,
     val transitionAlpha: Float,
     val aoaDeg: Float,
@@ -144,6 +147,17 @@ data class RenderSnapshot(
     val gunPitchRad: Float,
     val muzzleFlash: Float,
     val onSurface: Boolean,
+    // Fighter jet aerodynamics, gear, control surfaces & countermeasures
+    val gLoad: Float,
+    val machRatio: Float,
+    val afterburner: Boolean,
+    val gearDeploy: Float,
+    val airbrake: Boolean,
+    val aileronDefl: Float,
+    val elevatorDefl: Float,
+    val rudderDefl: Float,
+    val flareCount: Int,
+    val flaresActive: Boolean,
     // Gimbal lock & objective guidance telemetry
     val lockedTargetId: Int,
     val lockedTargetLabel: String?,
@@ -166,6 +180,7 @@ class SimulationEngine(
     val hapticEvents = ConcurrentLinkedQueue<HapticEvent>()
     val pendingExplosions = ConcurrentLinkedQueue<ExplosionEvent>()
     val pendingImpacts = ConcurrentLinkedQueue<ImpactEvent>()
+    val pendingFlares = ConcurrentLinkedQueue<Vec3>()
 
     @Volatile var activeSpec: MissionSpec = MissionCatalog.openWorldSpec(
         BiomeType.COAST, WeatherType.CLEAR, TimeOfDayPreset.GOLDEN
@@ -195,6 +210,8 @@ class SimulationEngine(
 
     private var ammo = 240
     private var bombs = 4
+    private var flareCount = 24
+    private var flareTimer = 0f
     private var score = 0
     private var targetsDestroyed = 0
     private var gatesPassed = 0
@@ -262,12 +279,12 @@ class SimulationEngine(
         physics.airframe = airframe
         physics.flightMode = settings.defaultFlightMode
 
-        // Platform- and mission-appropriate spawn placement
         val spawn = computeSpawnPosition(activeSpec, airframe)
+        val startAirborne = airframe.category == PlatformCategory.FIGHTER_JET && activeSpec.requiresAirPlatform
+        world.chunkStreamer.update(spawn)
 
-        // Reset stale controls so restarts/retries never start diving or firing
         currentInput = PilotInput()
-        physics.reset(spawn, 0f)
+        physics.reset(spawn, 0f, startAirborne = startAirborne)
         ballistics.reset()
         ai.clear()
         gates.clear()
@@ -275,9 +292,12 @@ class SimulationEngine(
         hapticEvents.clear()
         pendingExplosions.clear()
         pendingImpacts.clear()
+        pendingFlares.clear()
 
         ammo = airframe.maxAmmo
         bombs = airframe.maxBombs
+        flareCount = 24
+        flareTimer = 0f
         score = 0
         targetsDestroyed = 0
         gatesPassed = 0
@@ -303,7 +323,6 @@ class SimulationEngine(
 
     private fun computeSpawnPosition(spec: MissionSpec, airframe: AirframeType): Vec3 = when (airframe.category) {
         PlatformCategory.NAVAL_USV -> {
-            // Find guaranteed deep open ocean coordinate near Coast spawn
             val candidates = listOf(
                 Vec3(150f, 0.35f, 360f),
                 Vec3(110f, 0.35f, 340f),
@@ -314,6 +333,15 @@ class SimulationEngine(
         PlatformCategory.LAND_UGV -> {
             val p = world.padPositions.firstOrNull() ?: Vec3(0f, world.heightAt(0f, 220f), 220f)
             Vec3(p.x, world.heightAt(p.x, p.z) + 0.12f, p.z)
+        }
+        PlatformCategory.FIGHTER_JET -> {
+            if (spec.requiresAirPlatform) {
+                world.spawnPos + Vec3(0f, 38f, 120f)
+            } else {
+                // Spawn lined up on Runway 36 threshold facing North (-Z) for real takeoff roll!
+                val apt = world.airport
+                Vec3(apt.takeoffSpawnX, apt.elevationY + 2.35f, apt.takeoffSpawnZ)
+            }
         }
         PlatformCategory.FIXED_WING -> {
             val altBoost = if (spec.id == "trn_hover") 8f else 36f
@@ -344,13 +372,28 @@ class SimulationEngine(
         }
         physics.airframe = airframe
         val spawn = computeSpawnPosition(activeSpec, airframe)
+        val startAirborne = airframe.category == PlatformCategory.FIGHTER_JET && activeSpec.requiresAirPlatform
+        world.chunkStreamer.update(spawn)
         currentInput = PilotInput()
-        physics.reset(spawn, 0f)
+        physics.reset(spawn, 0f, startAirborne = startAirborne)
         ammo = airframe.maxAmmo
         bombs = airframe.maxBombs
+        flareCount = 24
+        flareTimer = 0f
         lockedTargetId = -1
         lockedLeadPos = null
         latestSnapshot = buildSnapshot()
+    }
+
+    fun deployFlares() {
+        if (physics.state.crashed || flareTimer > 0.3f) return
+        val inf = infiniteAmmoOverride || activeSpec.infiniteAmmo
+        if (!inf && flareCount <= 0) return
+        if (!inf) flareCount--
+        flareTimer = 2.8f
+        pendingFlares.add(physics.state.pos)
+        audioEvents.add(AudioEvent.ArmToggle)
+        hapticEvents.add(HapticEvent.ArmDoubleClick)
     }
 
     private fun spawnMissionEntities(spec: MissionSpec, playerSpawn: Vec3) {
@@ -480,6 +523,19 @@ class SimulationEngine(
             val y = world.supportHeightBelow(Vec3(x, 120f, z), 0f) + 32f + (i % 2) * 12f
             ai.spawn(NpcType.INTERCEPT_DRONE, Faction.ENEMY, Vec3(x, y, z), isObjective = true)
         }
+        val nJets = (spec.enemyJets * densityScale).toInt().let { if (spec.enemyJets > 0) max(1, it) else 0 }
+        for (i in 0 until nJets) {
+            val apt = world.airport
+            val a = i * 3.14f + 0.5f
+            val x = apt.cx + cos(a) * 520f
+            val z = apt.cz + sin(a) * 620f
+            val y = apt.elevationY + 110f + i * 34f
+            ai.spawn(NpcType.FIGHTER_JET, Faction.ENEMY, Vec3(x, y, z), isObjective = true)
+        }
+        if (spec.category == com.aerostrike.sim.core.modes.PlayModeCategory.OPEN_WORLD) {
+            val apt = world.airport
+            ai.spawn(NpcType.FIGHTER_JET, Faction.PLAYER, Vec3(apt.cx - 320f, apt.elevationY + 125f, apt.cz - 480f), isObjective = false)
+        }
         if (spec.category != com.aerostrike.sim.core.modes.PlayModeCategory.TRAINING) {
             for (i in 0 until settings.friendlyAiCount) {
                 ai.spawn(NpcType.WINGMAN, Faction.PLAYER, playerSpawn + Vec3(if (i % 2 == 0) 20f else -20f, 12f, 18f), isObjective = false)
@@ -606,6 +662,13 @@ class SimulationEngine(
                 val wy = world.waveHeightAt(physics.state.pos.x, physics.state.pos.z, simTimeSec)
                 physics.state.pos = Vec3(physics.state.pos.x, wy + 0.35f, physics.state.pos.z)
                 physics.state.rot = Quat.fromYawPitchRoll(0f, sin(simTimeSec * 1.1f) * 0.03f, cos(simTimeSec * 0.9f) * 0.04f)
+            } else if (physics.airframe.category == PlatformCategory.FIGHTER_JET) {
+                physics.state.engineSpool = 0.72f + 0.24f * sin(simTimeSec * 0.9f)
+                physics.state.afterburner = physics.state.engineSpool > 0.82f
+                physics.state.aileronDefl = sin(simTimeSec * 1.4f) * 0.65f
+                physics.state.elevatorDefl = cos(simTimeSec * 1.1f) * 0.55f
+                physics.state.rudderDefl = sin(simTimeSec * 0.85f) * 0.60f
+                physics.state.gearDeploy = 1f
             }
             latestSnapshot = buildSnapshot()
             return
@@ -687,6 +750,8 @@ class SimulationEngine(
 
         val effectiveInput = if (physics.state.crashed) PilotInput() else currentInput
         val collided = physics.step(dt, effectiveInput, world, settings, simTimeSec, weather)
+        world.chunkStreamer.update(physics.state.pos)
+        if (flareTimer > 0f) flareTimer = (flareTimer - dt).coerceAtLeast(0f)
         if (collided) {
             screenShake = (screenShake + 0.65f).coerceAtMost(1.2f)
             damageFlash = 0.85f
@@ -796,7 +861,7 @@ class SimulationEngine(
         }
         for (i in impBuffer.indices) pendingImpacts.add(impBuffer[i])
 
-        lastThreat = ai.step(dt, simTimeSec, physics.state.pos, physics.state.vel, !physics.state.crashed, world, ballistics, settings.aiAggression)
+        lastThreat = ai.step(dt, simTimeSec, physics.state.pos, physics.state.vel, !physics.state.crashed, world, ballistics, settings.aiAggression, playerFlaresActive = flareTimer > 0f)
 
         for (g in gates) {
             if (!g.passed && (physics.state.pos - g.pos).length() < g.radiusM) {
@@ -911,13 +976,16 @@ class SimulationEngine(
 
         val alertPair: Pair<String?, Int> = when {
             st.crashed -> "PLATFORM LOST — PRESS RETRY" to 2
-            lastThreat.anyEngaging -> "INCOMING AA FIRE — EVADE" to 2
+            flareTimer > 0.1f -> "FLARES DEPLOYED — LOCK BROKEN" to 0
+            lastThreat.anyEngaging -> "INCOMING FIRE — EVADE / FLARES" to 2
             lastThreat.anyLocking -> "RADAR LOCK WARNING" to 2
             st.stalling -> "STALL WARNING — LOWER NOSE / THROTTLE UP" to 2
+            st.gLoad > 7.5f -> "HIGH G-LOAD ${String.format(java.util.Locale.US, "%.1f", st.gLoad)}G" to 1
             st.batteryPct < 15f && settings.batteryDrainEnabled -> "CRITICAL POWER" to 2
             st.vortexRingActive -> "CAUTION: VORTEX RING STATE" to 1
             ballistics.gunOverheated -> "WEAPON OVERHEAT" to 1
             st.windAtDrone.length() > 12f -> "WIND SHEAR ${String.format(java.util.Locale.US, "%.0f", st.windAtDrone.length())} m/s" to 1
+            st.afterburner -> "AFTERBURNER ACTIVE · M ${String.format(java.util.Locale.US, "%.2f", st.machRatio)}" to 0
             !weaponsArmed && activeSpec.objectiveKind == ObjectiveKind.DESTROY_TARGETS -> "TAP SAFE → ARMED TO FIRE" to 0
             else -> null to 0
         }
@@ -925,7 +993,7 @@ class SimulationEngine(
         val unitSnaps = ArrayList<UnitSnapshot>(ai.units.size)
         for (u in ai.units) {
             if (!u.alive) continue
-            unitSnaps.add(UnitSnapshot(u.id, u.type, u.faction, u.pos, u.yawRad, u.pitchRad, u.turretYawRad, (u.hp / u.type.maxHp).coerceIn(0f, 1f), u.state == com.aerostrike.sim.core.ai.AiState.LOCKING, u.state == com.aerostrike.sim.core.ai.AiState.ENGAGE, u.isObjectiveTarget, u.wheelSpinRad, u.gunRecoil))
+            unitSnaps.add(UnitSnapshot(u.id, u.type, u.faction, u.pos, u.yawRad, u.pitchRad, u.turretYawRad, (u.hp / u.type.maxHp).coerceIn(0f, 1f), u.state == com.aerostrike.sim.core.ai.AiState.LOCKING, u.state == com.aerostrike.sim.core.ai.AiState.ENGAGE, u.isObjectiveTarget, u.wheelSpinRad, u.gunRecoil, u.rollRad, u.afterburnerOn, u.flareTimer > 0f))
         }
         val projSnaps = ArrayList<ProjectileSnapshot>()
         for (p in ballistics.projectiles) if (p.active) projSnaps.add(ProjectileSnapshot(p.pos, p.prevPos, p.faction == Faction.ENEMY))
@@ -995,6 +1063,16 @@ class SimulationEngine(
             gunPitchRad = st.gunPitchRad,
             muzzleFlash = st.muzzleFlash,
             onSurface = st.onSurface,
+            gLoad = st.gLoad,
+            machRatio = st.machRatio,
+            afterburner = st.afterburner,
+            gearDeploy = st.gearDeploy,
+            airbrake = st.airbrake,
+            aileronDefl = st.aileronDefl,
+            elevatorDefl = st.elevatorDefl,
+            rudderDefl = st.rudderDefl,
+            flareCount = if (infiniteAmmoOverride || activeSpec.infiniteAmmo) 99 else flareCount,
+            flaresActive = flareTimer > 0f,
             lockedTargetId = lockedTargetId,
             lockedTargetLabel = lockedTargetLabel,
             lockedTargetHpRatio = lockedTargetHpRatio,

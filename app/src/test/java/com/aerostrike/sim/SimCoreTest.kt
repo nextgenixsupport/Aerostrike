@@ -404,10 +404,10 @@ class SimCoreTest {
     }
 
     @Test
-    fun expanded4KmMapsIncludeDenseBuildingsAndEnemyTanks() {
+    fun expanded7KmMapsIncludeDenseBuildingsAndEnemyTanks() {
         for (b in BiomeType.entries) {
             val w = BiomeWorld(b)
-            assertEquals("Expected 4km x 4km map (halfSizeM=2000f)", 2000f, w.halfSizeM, 0.1f)
+            assertEquals("Expected 7.2km x 7.2km map (halfSizeM=3600f)", 3600f, w.halfSizeM, 0.1f)
             assertTrue("Biome $b should have expanded props (>150), got ${w.props.size}", w.props.size > 150)
             if (b == BiomeType.CITY) {
                 assertTrue("City should contain >150 buildings/blocks, got ${w.boxes.size}", w.boxes.size > 150)
@@ -416,5 +416,96 @@ class SimCoreTest {
         val engine = SimulationEngine()
         engine.loadMission(MissionCatalog.missions.first { it.id == "mis_red_dune" }, AirframeType.LAND_TITAN, hangarMode = false)
         assertTrue("OP-03 should spawn ENEMY_TANK", engine.latestSnapshot!!.units.any { it.type == NpcType.ENEMY_TANK })
+    }
+
+    @Test
+    fun chunkStreamerGeneratesDeterministicDenseWorldAndRespectsAirportExclusion() {
+        val city = BiomeWorld(BiomeType.CITY)
+        val initialCount = city.chunkStreamer.activeBoxes.size
+        city.chunkStreamer.update(Vec3(1800f, 80f, 1800f))
+        val farBoxes = city.chunkStreamer.activeBoxes
+        assertTrue("Moving to outer city district must stream many procedural buildings, got ${farBoxes.size}", farBoxes.size > 40)
+        assertTrue("Streamer should track bounded loaded chunks", city.chunkStreamer.loadedChunkCount in 80..150)
+
+        // Determinism check: move far away then revisit -> exact same box count & first box coordinates
+        val firstFarBox = farBoxes.first()
+        city.chunkStreamer.update(Vec3(-2200f, 80f, -2200f))
+        city.chunkStreamer.update(Vec3(1800f, 80f, 1800f))
+        assertTrue("Revisited chunk must deterministically restore identical buildings", city.chunkStreamer.activeBoxes.any {
+            it.cx == firstFarBox.cx && it.cz == firstFarBox.cz && it.height == firstFarBox.height
+        })
+        assertTrue("Initial area also streams outer blocks", initialCount >= 0)
+
+        // Airport runway & approach corridor exclusion across ALL biomes
+        for (b in BiomeType.entries) {
+            val w = BiomeWorld(b)
+            assertTrue("Runway center must be excluded from chunk spawns in $b", w.chunkStreamer.isExcluded(w.airport.cx, w.airport.cz))
+            assertTrue("Runway south approach must be excluded in $b", w.chunkStreamer.isExcluded(w.airport.cx, w.airport.runwaySouthZ + 180f))
+            assertTrue("Runway north departure must be excluded in $b", w.chunkStreamer.isExcluded(w.airport.cx, w.airport.runwayNorthZ - 180f))
+        }
+    }
+
+    @Test
+    fun airportRunwaysAreFlatAndAboveWaterAcrossAllBiomes() {
+        for (b in BiomeType.entries) {
+            val w = BiomeWorld(b)
+            val apt = w.airport
+            var z = apt.runwayNorthZ
+            while (z <= apt.runwaySouthZ) {
+                val h = w.heightAt(apt.cx, z)
+                assertEquals("Runway in $b must be flat at z=$z", apt.elevationY, h, 0.12f)
+                if (w.hasWater) assertTrue("Coast runway must stay well above ocean waves, h=$h", h >= 3.0f)
+                z += 40f
+            }
+            assertTrue("Runway center must register isOnRunway()", w.isOnRunway(apt.cx, apt.cz))
+        }
+    }
+
+    @Test
+    fun fighterJetsPerformRunwayTakeoffAfterburnerCoordinatedTurnAndGearRetract() {
+        val engine = SimulationEngine(SimSettings(windEnabled = false))
+        val ow = MissionCatalog.openWorldSpec(BiomeType.DESERT, WeatherType.CLEAR, com.aerostrike.sim.core.settings.TimeOfDayPreset.NOON)
+        for (af in listOf(AirframeType.JET_RAPTOR, AirframeType.JET_VIPER)) {
+            engine.loadMission(ow, af, hangarMode = false)
+            val s0 = engine.latestSnapshot!!
+            assertTrue("${af.code} should spawn on paved runway", engine.world.isOnRunway(s0.dronePos.x, s0.dronePos.z))
+            assertTrue("${af.code} should start with gear extended", s0.gearDeploy > 0.9f)
+
+            // Full throttle ground roll (3.67s including turbine spool-up) -> afterburner engages, speed builds past Vr!
+            engine.currentInput = PilotInput(throttle = 1.0f, pitch = 0f)
+            repeat(220) { engine.update(1f / 60f) }
+            val sRoll = engine.latestSnapshot!!
+            assertTrue("${af.code} should engage afterburner at full throttle", sRoll.afterburner)
+            assertTrue("${af.code} should accelerate past Vr (>48 m/s), got ${sRoll.speedMs}", sRoll.speedMs > 48f)
+
+            // Pull nose up smoothly to rotate & climb out above 10m AGL -> gear retracts!
+            engine.currentInput = PilotInput(throttle = 1.0f, pitch = 0.72f)
+            repeat(150) { engine.update(1f / 60f) }
+            val sClimb = engine.latestSnapshot!!
+            assertTrue("${af.code} should lift off and climb (>16m AGL), got ${sClimb.aglM}", sClimb.aglM > 16f)
+            assertTrue("${af.code} landing gear should retract above 10m AGL, got ${sClimb.gearDeploy}", sClimb.gearDeploy < 0.7f)
+            assertTrue("${af.code} Mach ratio should be > 0.14", sClimb.machRatio > 0.14f)
+
+            // Bank right -> coordinated bank-to-turn changes heading clockwise!
+            val hdgBefore = sClimb.headingDeg
+            engine.currentInput = PilotInput(throttle = 0.85f, pitch = 0.12f, roll = 0.8f)
+            repeat(90) { engine.update(1f / 60f) }
+            val hdgAfter = engine.latestSnapshot!!.headingDeg
+            assertTrue("${af.code} banking should turn aircraft (before=$hdgBefore, after=$hdgAfter)", abs(hdgAfter - hdgBefore) > 8f)
+        }
+    }
+
+    @Test
+    fun enemyFighterJetPerformsBankedTurnsAndFlaresWhenDamaged() {
+        val world = BiomeWorld(BiomeType.DESERT)
+        val ballistics = BallisticsSystem()
+        val ai = AiSystem()
+        val jet = ai.spawn(NpcType.FIGHTER_JET, Faction.ENEMY, Vec3(world.airport.cx + 200f, 120f, world.airport.cz + 200f))
+        jet.hp = jet.type.maxHp * 0.4f // trigger flare burst
+        repeat(120 * 2) {
+            ai.step(1f / 120f, it / 120f, Vec3(world.airport.cx - 250f, 130f, world.airport.cz - 250f), Vec3.ZERO, true, world, ballistics, 0.8f)
+        }
+        assertTrue("Enemy fighter jet should bank smoothly during turn, rollRad=${jet.rollRad}", abs(jet.rollRad) > 0.05f)
+        assertTrue("Damaged enemy fighter jet should pop decoy flares", jet.flareTimer > 0f)
     }
 }

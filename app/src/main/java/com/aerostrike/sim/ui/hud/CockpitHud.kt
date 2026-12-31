@@ -110,7 +110,8 @@ fun CockpitHud(
     onCycleOptics: () -> Unit,
     onCycleBomb: () -> Unit,
     onPause: () -> Unit,
-    onQuickSandbox: (() -> Unit)? = null
+    onQuickSandbox: (() -> Unit)? = null,
+    onDeployFlares: (() -> Unit)? = null
 ) {
     val hc = LocalHudColors.current
     val haptic = LocalHapticFeedback.current
@@ -329,6 +330,11 @@ fun CockpitHud(
                     TelemetryCell("TILT", "${snap.nacelleTiltDeg.roundToInt()}°", hc.primary)
                 PlatformCategory.FIXED_WING ->
                     TelemetryCell("AOA", "${snap.aoaDeg.roundToInt()}°", if (snap.stalling) hc.hostile else hc.primary)
+                PlatformCategory.FIGHTER_JET -> {
+                    TelemetryCell("M", String.format(java.util.Locale.US, "%.2f", snap.machRatio), if (snap.afterburner) AeroPalette.CautionAmber else hc.primary)
+                    TelemetryCell("G", String.format(java.util.Locale.US, "%.1f", snap.gLoad), if (snap.gLoad > 7.5f) hc.hostile else hc.secondary)
+                    TelemetryCell("GR", if (snap.gearDeploy > 0.5f) "DN" else "UP", if (snap.gearDeploy > 0.5f) hc.caution else hc.nominal)
+                }
                 PlatformCategory.NAVAL_USV,
                 PlatformCategory.LAND_UGV ->
                     TelemetryCell("TUR", "${((-snap.turretYawOffsetRad * 57.3f).roundToInt())}°", hc.primary)
@@ -362,6 +368,7 @@ fun CockpitHud(
                         onToggleArm()
                     },
                     onCycleBomb = onCycleBomb,
+                    onDeployFlares = onDeployFlares,
                     onBlockedSafeTap = { armHintAtMs = System.currentTimeMillis() },
                     onFireChanged = { firing = it; pushInput() },
                     onDropChanged = { dropping = it; pushInput() }
@@ -402,6 +409,7 @@ fun CockpitHud(
                             onToggleArm()
                         },
                         onCycleBomb = onCycleBomb,
+                        onDeployFlares = onDeployFlares,
                         onBlockedSafeTap = { armHintAtMs = System.currentTimeMillis() },
                         onFireChanged = { firing = it; pushInput() },
                         onDropChanged = { dropping = it; pushInput() }
@@ -431,6 +439,7 @@ private fun WeaponActionCluster(
     showArmPrompt: Boolean,
     onToggleArm: () -> Unit,
     onCycleBomb: () -> Unit,
+    onDeployFlares: (() -> Unit)?,
     onBlockedSafeTap: () -> Unit,
     onFireChanged: (Boolean) -> Unit,
     onDropChanged: (Boolean) -> Unit
@@ -451,8 +460,26 @@ private fun WeaponActionCluster(
             }
         }
 
-        // Safety Gate row: Bomb Selector + ARM/SAFE toggle
+        // Safety Gate row: Flares (Air), Bomb Selector + ARM/SAFE toggle
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!isSurface && onDeployFlares != null) {
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (snap.flaresActive) AeroPalette.CautionAmber.copy(alpha = 0.35f) else hc.scrim)
+                        .border(1.dp, if (snap.flaresActive || snap.threat.anyLocking) AeroPalette.CautionAmber else AeroPalette.OutlineStrong, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDeployFlares)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (snap.flareCount >= 99) "FLR ∞" else "FLR ${snap.flareCount}",
+                        style = AeroType.LabelCaps,
+                        color = AeroPalette.CautionAmber
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .height(38.dp)

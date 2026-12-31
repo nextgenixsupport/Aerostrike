@@ -66,7 +66,33 @@ enum class PropKind {
     ROCK_BOULDER,
     HARBOR_PIER,
     OASIS_POOL,
-    BRIDGE_SPAN
+    BRIDGE_SPAN,
+    AIRLINER,
+    FIRE_TRUCK,
+    SHUTTLE_BUS,
+    FACTORY,
+    REFINERY,
+    STADIUM,
+    BLDG_MID_OFF,
+    BLDG_TOWNHOUSE
+}
+
+/**
+ * Flattened N-S Airport Runway & Complex specification shared by terrain heightmap,
+ * fighter jet takeoff/landing physics, chunk exclusions, and GLES runway/lighting renderer.
+ */
+data class AirportSpec(
+    val cx: Float,
+    val cz: Float,
+    val lengthM: Float,
+    val widthM: Float,
+    val elevationY: Float,
+    val taxiwayOffsetX: Float = -46f
+) {
+    val runwaySouthZ get() = cz + lengthM * 0.5f
+    val runwayNorthZ get() = cz - lengthM * 0.5f
+    val takeoffSpawnX get() = cx
+    val takeoffSpawnZ get() = runwaySouthZ - 42f
 }
 
 data class SceneryProp(
@@ -81,13 +107,20 @@ data class SceneryProp(
 data class WaypointRoute(val points: List<Vec3>)
 
 /**
- * Deterministic procedural 4-biome world model (4.0 km × 4.0 km!) shared by Physics, Ballistics/CCIP,
- * AI navigation, and GLES 3.0 renderer.
+ * Deterministic procedural 4-biome world model (7.2 km × 7.2 km base + dynamic chunk streaming!)
+ * shared by Physics, Ballistics/CCIP, AI navigation, and GLES 3.0 renderer.
  */
 class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
-    val halfSizeM: Float = 2000f
+    val halfSizeM: Float = 3600f
     val waterLevel: Float = 0f
     val hasWater: Boolean = (biome == BiomeType.COAST)
+
+    val airport: AirportSpec = when (biome) {
+        BiomeType.COAST -> AirportSpec(cx = -410f, cz = -40f, lengthM = 540f, widthM = 38f, elevationY = 3.2f, taxiwayOffsetX = -48f)
+        BiomeType.DESERT -> AirportSpec(cx = 360f, cz = 180f, lengthM = 580f, widthM = 38f, elevationY = 6.0f, taxiwayOffsetX = 48f)
+        BiomeType.CITY -> AirportSpec(cx = -820f, cz = 180f, lengthM = 580f, widthM = 38f, elevationY = 0.0f, taxiwayOffsetX = -50f)
+        BiomeType.MOUNTAIN -> AirportSpec(cx = -320f, cz = 180f, lengthM = 540f, widthM = 38f, elevationY = 26.0f, taxiwayOffsetX = -48f)
+    }
 
     val boxes: List<WorldBox>
     val props: List<SceneryProp>
@@ -95,6 +128,8 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
     val roadRoutes: List<WaypointRoute>
     val seaRoutes: List<WaypointRoute>
     val padPositions: List<Vec3>
+
+    val chunkStreamer: WorldChunkStreamer
 
     init {
         val boxList = ArrayList<WorldBox>()
@@ -105,6 +140,31 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
         var nextId = 1
 
         val rng = java.util.Random(seed.toLong() * 7919L + biome.ordinal * 31L)
+
+        // Populate rich CC0 airport complex (Control Tower, Hangars, Parked Airliner, Fire Truck, Shuttle, Fuel, Barriers)
+        run {
+            val ay = airport.elevationY
+            val side = if (airport.taxiwayOffsetX >= 0f) 1f else -1f
+            val apronX = airport.cx + airport.taxiwayOffsetX + side * 38f
+            val az = airport.cz
+            boxList.add(WorldBox(nextId++, apronX + side * 32f, ay, az - 24f, 5.5f, 34f, 5.5f, PropKind.CONTROL_TOWER))
+            boxList.add(WorldBox(nextId++, apronX + side * 34f, ay, az + 46f, 16f, 11.5f, 14f, PropKind.HANGAR_DEPOT))
+            boxList.add(WorldBox(nextId++, apronX + side * 34f, ay, az - 98f, 16f, 11.5f, 14f, PropKind.HANGAR_DEPOT))
+            boxList.add(WorldBox(nextId++, apronX + side * 32f, ay, az + 114f, 10.4f, 7.2f, 9f, PropKind.GAS_STATION))
+            boxList.add(WorldBox(nextId++, apronX + side * 34f, ay, az - 154f, 13f, 11f, 9.5f, PropKind.WAREHOUSE))
+            boxList.add(WorldBox(nextId++, apronX + side * 24f, ay, az + 168f, 13.5f, 12f, 7f, PropKind.BARRACKS))
+            boxList.add(WorldBox(nextId++, apronX + side * 38f, ay, az - 208f, 4f, 22f, 4f, PropKind.WATER_TOWER))
+            // Parked airliner, crash-tender fire truck & shuttle bus on apron facing taxiway
+            propList.add(SceneryProp(apronX - side * 6f, ay, az - 42f, 1f, if (side < 0f) 1.57f else -1.57f, PropKind.AIRLINER))
+            propList.add(SceneryProp(apronX - side * 8f, ay, az + 18f, 1f, if (side < 0f) 1.57f else -1.57f, PropKind.FIRE_TRUCK))
+            propList.add(SceneryProp(apronX - side * 2f, ay, az + 76f, 1f, 0.08f, PropKind.SHUTTLE_BUS))
+            for (ci in 0 until 4) {
+                propList.add(SceneryProp(apronX + side * (22f - ci * 8f), ay, az - 180f, 1f, 0f, PropKind.CONTAINER))
+            }
+            for (bi in -2..2) {
+                propList.add(SceneryProp(airport.cx + airport.taxiwayOffsetX + side * 18f, ay, az + 130f + bi * 4.5f, 1f, 1.57f, PropKind.BARRIER))
+            }
+        }
 
         when (biome) {
             BiomeType.COAST -> {
@@ -425,6 +485,28 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
             }
         }
 
+        // Iconic regional landmarks visible immediately on core maps
+        when (biome) {
+            BiomeType.CITY -> {
+                boxList.add(WorldBox(nextId++, 760f, 0f, 240f, 36f, 19.9f, 34f, PropKind.STADIUM))
+                boxList.add(WorldBox(nextId++, 780f, 0f, -240f, 19.7f, 40.2f, 17f, PropKind.REFINERY))
+                boxList.add(WorldBox(nextId++, -780f, 0f, -380f, 22.2f, 21.7f, 14f, PropKind.FACTORY))
+            }
+            BiomeType.DESERT -> {
+                val ry = heightAt(480f, -320f)
+                boxList.add(WorldBox(nextId++, 480f, ry - 1f, -320f, 19.7f, 40.2f, 17f, PropKind.REFINERY))
+                val fy2 = heightAt(-440f, 340f)
+                boxList.add(WorldBox(nextId++, -440f, fy2 - 1f, 340f, 22.2f, 21.7f, 14f, PropKind.FACTORY))
+            }
+            BiomeType.COAST -> {
+                boxList.add(WorldBox(nextId++, 620f, max(2f, heightAt(620f, -430f)) - 1f, -430f, 19.7f, 40.2f, 17f, PropKind.REFINERY))
+                boxList.add(WorldBox(nextId++, -610f, max(2f, heightAt(-610f, -340f)) - 1f, -340f, 22.2f, 21.7f, 14f, PropKind.FACTORY))
+            }
+            BiomeType.MOUNTAIN -> {
+                boxList.add(WorldBox(nextId++, -190f, heightAt(-190f, -260f) - 2f, -260f, 22.2f, 21.7f, 14f, PropKind.FACTORY))
+            }
+        }
+
         boxes = boxList
         props = propList
         padPositions = pads
@@ -432,6 +514,25 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
         seaRoutes = sea
         val p0 = pads.firstOrNull() ?: Vec3(0f, heightAt(0f, 220f), 220f)
         spawnPos = Vec3(p0.x, max(p0.y, waterLevel) + 18f, p0.z)
+        chunkStreamer = WorldChunkStreamer(this, chunkSizeM = 160f, activeRadiusChunks = 5)
+        chunkStreamer.update(spawnPos)
+    }
+
+    /**
+     * Smoothly blends raw terrain height onto the flat Airport runway + taxiway + apron complex.
+     */
+    private fun applyAirportFlatten(x: Float, z: Float, rawY: Float): Float {
+        val side = if (airport.taxiwayOffsetX >= 0f) 1f else -1f
+        val minAx = min(airport.cx - airport.widthM * 0.5f - 28f, airport.cx + airport.taxiwayOffsetX + side * 124f)
+        val maxAx = max(airport.cx + airport.widthM * 0.5f + 28f, airport.cx + airport.taxiwayOffsetX + side * 124f)
+        val minAz = airport.cz - airport.lengthM * 0.5f - 48f
+        val maxAz = airport.cz + airport.lengthM * 0.5f + 48f
+        val dx = max(0f, max(minAx - x, x - maxAx))
+        val dz = max(0f, max(minAz - z, z - maxAz))
+        val dist = sqrt(dx * dx + dz * dz)
+        if (dist >= 72f) return rawY
+        val t = smoothstep(0f, 72f, dist)
+        return lerp(airport.elevationY, rawY, t)
     }
 
     /**
@@ -439,7 +540,7 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
      * Shared across physics, CCIP bomb drop prediction, AI navigation, and GLES mesh builder!
      */
     fun heightAt(x: Float, z: Float): Float {
-        return when (biome) {
+        val raw = when (biome) {
             BiomeType.COAST -> {
                 val dMain = sqrt((x + 80f) * (x + 80f) + (z - 120f) * (z - 120f)) / 310f
                 val islandMain = (1.0f - dMain * dMain).coerceAtLeast(-0.5f) * 34f
@@ -447,12 +548,15 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
                 val islandNorth = (1.0f - dNorth * dNorth).coerceAtLeast(-0.5f) * 30f
                 val dEast = sqrt((x - 240f) * (x - 240f) + (z - 40f) * (z - 40f)) / 150f
                 val islandEast = (1.0f - dEast * dEast).coerceAtLeast(-0.5f) * 24f
-                // Outer archipelago islands in expanded 4 km map
                 val dFarW = sqrt((x + 660f) * (x + 660f) + (z + 300f) * (z + 300f)) / 260f
                 val islandFarW = (1.0f - dFarW * dFarW).coerceAtLeast(-0.5f) * 28f
                 val dFarE = sqrt((x - 660f) * (x - 660f) + (z + 500f) * (z + 500f)) / 250f
                 val islandFarE = (1.0f - dFarE * dFarE).coerceAtLeast(-0.5f) * 32f
-                val base = max(max(islandMain, max(islandNorth, islandEast)), max(islandFarW, islandFarE))
+                // Vast procedural outer archipelago islands beyond 850m for streamed coastal exploration!
+                val rDist = sqrt(x * x + z * z)
+                val outerMask = smoothstep(820f, 1180f, rDist)
+                val outerIslandNoise = (fbm(x * 0.00145f + 3.1f, z * 0.00145f - 1.7f, 3) - 0.14f) * 62f * outerMask
+                val base = max(max(max(islandMain, max(islandNorth, islandEast)), max(islandFarW, islandFarE)), outerIslandNoise)
                 val noise = fbm(x * 0.0040f, z * 0.0040f, 4) * 14f
                 (base + noise - 4.5f).coerceAtLeast(-16f)
             }
@@ -479,10 +583,11 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
                 val ridge = ridgeNoise(x * 0.0026f + 1.3f, z * 0.0026f - 0.7f, 4) * 108f
                 val micro = fbm(x * 0.011f, z * 0.011f, 3) * 12f
                 val padFlat = smoothstep(32f, 95f, sqrt((x + 40f) * (x + 40f) + (z - 220f) * (z - 220f)))
-                val raw = valleyWall + ridge * (0.35f + 0.65f * padFlat) + micro * padFlat
-                lerp(28f, raw.coerceAtLeast(8f), padFlat)
+                val rawMtn = valleyWall + ridge * (0.35f + 0.65f * padFlat) + micro * padFlat
+                lerp(28f, rawMtn.coerceAtLeast(8f), padFlat)
             }
         }
+        return if (biome == BiomeType.CITY) 0f else applyAirportFlatten(x, z, raw)
     }
 
     /**
@@ -515,15 +620,20 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
     }
 
     /**
-     * Check line-of-sight occlusion between two world points against terrain and building boxes.
+     * Check line-of-sight occlusion between two world points against terrain, core, and streamed boxes.
      */
     fun hasLineOfSight(a: Vec3, b: Vec3, steps: Int = 18): Boolean {
+        val sBoxes = chunkStreamer.activeBoxes
         for (i in 1 until steps) {
             val t = i.toFloat() / steps
             val p = a.lerp(b, t)
             if (p.y < heightAt(p.x, p.z) + 1.2f) return false
             for (j in boxes.indices) {
                 val box = boxes[j]
+                if (box.height >= 6f && box.contains(p, -0.5f)) return false
+            }
+            for (j in sBoxes.indices) {
+                val box = sBoxes[j]
                 if (box.height >= 6f && box.contains(p, -0.5f)) return false
             }
         }
@@ -546,10 +656,8 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
 
         if (biome == BiomeType.MOUNTAIN) {
             val n = surfaceNormal(pos.x, pos.z, 6f)
-            // Wind pushing against slope drives ridge updraft / lee downdraft
             wy = -(wx * n.x + wz * n.z) * 0.65f
         } else if (biome == BiomeType.CITY && pos.y < 85f) {
-            // Urban canyon vortex turbulence between skyscrapers
             wx += sin(pos.z * 0.04f + timeSec * 1.4f) * baseSpeed * 0.28f
             wy = sin(pos.x * 0.05f + timeSec * 1.1f) * 0.9f
         }
@@ -559,20 +667,32 @@ class BiomeWorld(val biome: BiomeType, val seed: Int = 1337) {
     fun airDensityRatio(altitudeM: Float): Float = exp(-altitudeM.coerceAtLeast(0f) / 8500f)
 
     /**
-     * Highest solid surface (terrain, water, or building rooftop) beneath (x, z).
+     * Highest solid surface (terrain, water, core or streamed building rooftop) beneath (x, z).
      */
     fun supportHeightBelow(pos: Vec3, timeSec: Float): Float {
         var h = surfaceHeightAt(pos.x, pos.z, timeSec)
         for (i in boxes.indices) {
             val b = boxes[i]
             if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
-                if (pos.y >= b.topY - 2f) {
-                    h = max(h, b.topY)
-                }
+                if (pos.y >= b.topY - 2f) h = max(h, b.topY)
+            }
+        }
+        val sBoxes = chunkStreamer.activeBoxes
+        for (i in sBoxes.indices) {
+            val b = sBoxes[i]
+            if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
+                if (pos.y >= b.topY - 2f) h = max(h, b.topY)
             }
         }
         return h
     }
+
+    /**
+     * True if (x, z) lies inside the paved N-S Airport Runway surface (for ground roll friction & landing detection).
+     */
+    fun isOnRunway(x: Float, z: Float, padM: Float = 2f): Boolean =
+        abs(x - airport.cx) <= airport.widthM * 0.5f + padM &&
+        abs(z - airport.cz) <= airport.lengthM * 0.5f + padM
 
     private fun mesaPlateau(x: Float, z: Float, cx: Float, cz: Float, rad: Float, height: Float): Float {
         val d = sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz))

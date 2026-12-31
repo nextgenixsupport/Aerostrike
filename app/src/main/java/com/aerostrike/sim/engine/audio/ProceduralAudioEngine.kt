@@ -138,6 +138,21 @@ class ProceduralAudioEngine(
                                 val jetAir = pink * (0.45f + (speed / 80f) * 0.85f) * 0.45f
                                 whine + jetAir
                             }
+                            PlatformCategory.FIGHTER_JET -> {
+                                // Deep twin-jet turbofan roar + compressor whine + afterburner crackle!
+                                val fanHz = 310f + spool * 760f
+                                val rumbleHz = 62f + spool * 68f
+                                rotorPhases[0] += fanHz * dt * 2f * PI.toFloat()
+                                rotorPhases[1] += rumbleHz * dt * 2f * PI.toFloat()
+                                if (rotorPhases[0] > 62.83f) rotorPhases[0] -= 62.83f
+                                if (rotorPhases[1] > 62.83f) rotorPhases[1] -= 62.83f
+                                val abBoost = if (snap?.afterburner == true) 1.55f else 1.0f
+                                val whine = sin(rotorPhases[0]) * (0.09f + spool * 0.05f)
+                                val sub = (sin(rotorPhases[1]) * 0.35f + sin(rotorPhases[1] * 2f) * 0.18f) * abBoost * 0.35f
+                                val roar = pink * (0.58f + (speed / 180f) * 1.05f) * 0.56f * abBoost
+                                val crackle = if (snap?.afterburner == true && white > 0.72f) white * 0.24f else 0f
+                                whine + sub + roar + crackle
+                            }
                             PlatformCategory.NAVAL_USV -> {
                                 // Deep marine diesel / waterjet thrum + bow surf hiss
                                 val f = baseHz * (0.85f + spool * 1.25f)

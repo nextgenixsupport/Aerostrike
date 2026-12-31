@@ -21,6 +21,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 data class PilotInput(
     val throttle: Float = 0.5f, // 0..1 (0.5 = hover neutral in STAB/SPRT; forward throttle in USV/UGV/FW)
@@ -67,16 +68,26 @@ data class DroneState(
     var braking: Boolean = false,      // Illuminates rear brake lights
     var gunRecoil: Float = 0f,         // 0..1 weapon barrel recoil kick
     var gunPitchRad: Float = 0f,       // Turret gun barrel elevation angle
-    var muzzleFlash: Float = 0f        // 0..1 brief additive flash on barrel tip
+    var muzzleFlash: Float = 0f,       // 0..1 brief additive flash on barrel tip
+    // Fighter jet aerodynamics, runway gear & control surface deflections
+    var gLoad: Float = 1f,             // Normal load factor n = L / (m*g)
+    var machRatio: Float = 0f,         // Airspeed / 340 m/s
+    var afterburner: Boolean = false,  // Engaged >82% throttle
+    var gearDeploy: Float = 0f,        // 0 = retracted, 1 = extended
+    var airbrake: Boolean = false,
+    var aileronDefl: Float = 0f,       // -1..+1
+    var elevatorDefl: Float = 0f,      // -1..+1
+    var rudderDefl: Float = 0f         // -1..+1
 )
 
 /**
- * Multi-platform physics solver supporting 5 distinct vehicle classes (10 platforms):
+ * Multi-platform physics solver supporting 6 distinct vehicle classes (12 platforms):
  *  1. MULTIROTOR (Quad/Heli): 6-DOF quaternion, cascaded PID, Ground Effect, VRS
  *  2. VTOL Tilt-Rotor: Continuous transition between rotor hover (alpha=0) and wing-borne lift (alpha=1)
  *  3. FIXED_WING: True dynamic-pressure lift/drag polar, stall curve, bank-to-turn coordination
- *  4. NAVAL_USV: 4-point Gerstner wave buoyancy, keel lateral drag, waterjet propulsion & heel
- *  5. LAND_UGV (APC, Tank, 4x4, MRAP, Buggy): 4-corner suspension, skid-steer vs Ackermann steering & wheel spin
+ *  4. FIGHTER_JET (F-22X Raptor / SU-37 Viper): Runway roll, afterburner, wave drag, coordinated g*tan(phi)/V turn, Mach cone & retracting gear
+ *  5. NAVAL_USV: 4-point Gerstner wave buoyancy, keel lateral drag, waterjet propulsion & heel
+ *  6. LAND_UGV (APC, Tank, 4x4, MRAP, Buggy): 4-corner suspension, skid-steer vs Ackermann steering & wheel spin
  */
 class DronePhysics(
     var airframe: AirframeType = AirframeType.RECON_QUAD,
@@ -89,7 +100,7 @@ class DronePhysics(
     private var rollIntegral = 0f
     private var cruiseThrottle = 0.62f
 
-    fun reset(spawnPos: Vec3, initialYawRad: Float = 0f) {
+    fun reset(spawnPos: Vec3, initialYawRad: Float = 0f, startAirborne: Boolean = false) {
         state.pos = spawnPos
         state.vel = Vec3.ZERO
         state.rot = Quat.fromYawPitchRoll(initialYawRad, 0f, 0f)
@@ -117,17 +128,40 @@ class DronePhysics(
         state.gunRecoil = 0f
         state.gunPitchRad = 0f
         state.muzzleFlash = 0f
+        state.gLoad = 1f
+        state.machRatio = 0f
+        state.afterburner = false
+        state.gearDeploy = 0f
+        state.airbrake = false
+        state.aileronDefl = 0f
+        state.elevatorDefl = 0f
+        state.rudderDefl = 0f
         altIntegral = 0f
         pitchIntegral = 0f
         rollIntegral = 0f
 
         when (airframe.category) {
             PlatformCategory.FIXED_WING -> {
-                // Air-launch at stable cruising airspeed so player flies immediately
                 val fwd = state.rot.rotate(Vec3.FORWARD)
                 state.vel = fwd * 36f
                 cruiseThrottle = 0.65f
                 state.engineSpool = 0.65f
+            }
+            PlatformCategory.FIGHTER_JET -> {
+                if (startAirborne) {
+                    val fwd = state.rot.rotate(Vec3.FORWARD)
+                    state.vel = fwd * 76f
+                    cruiseThrottle = 0.68f
+                    state.engineSpool = 0.68f
+                    state.gearDeploy = 0f
+                    state.onSurface = false
+                } else {
+                    // Ready on runway 36 threshold for real takeoff roll!
+                    cruiseThrottle = 0.25f
+                    state.engineSpool = 0.25f
+                    state.gearDeploy = 1f
+                    state.onSurface = true
+                }
             }
             PlatformCategory.NAVAL_USV -> {
                 state.pos = Vec3(spawnPos.x, 0.35f, spawnPos.z)
@@ -188,18 +222,20 @@ class DronePhysics(
             PlatformCategory.MULTIROTOR -> stepMultirotor(dt, rawInput, world, settings, timeSec, wind, supportY)
             PlatformCategory.VTOL -> stepVtol(dt, rawInput, world, settings, timeSec, wind, supportY)
             PlatformCategory.FIXED_WING -> stepFixedWing(dt, rawInput, world, settings, timeSec, wind, supportY)
+            PlatformCategory.FIGHTER_JET -> stepFighterJet(dt, rawInput, world, settings, timeSec, wind, supportY)
             PlatformCategory.NAVAL_USV -> stepNavalUsv(dt, rawInput, world, settings, timeSec, wind)
             PlatformCategory.LAND_UGV -> stepLandUgv(dt, rawInput, world, settings, timeSec, wind)
         }
 
         // World bounds containment
-        val bound = world.halfSizeM - 100f
+        val bound = world.halfSizeM - 120f
         if (state.pos.x < -bound) { state.pos = Vec3(-bound, state.pos.y, state.pos.z); state.vel = Vec3(max(0f, state.vel.x), state.vel.y, state.vel.z) }
         if (state.pos.x > bound)  { state.pos = Vec3(bound, state.pos.y, state.pos.z);  state.vel = Vec3(min(0f, state.vel.x), state.vel.y, state.vel.z) }
         if (state.pos.z < -bound) { state.pos = Vec3(state.pos.x, state.pos.y, -bound); state.vel = Vec3(state.vel.x, state.vel.y, max(0f, state.vel.z)) }
         if (state.pos.z > bound)  { state.pos = Vec3(state.pos.x, state.pos.y, bound);  state.vel = Vec3(state.vel.x, state.vel.y, min(0f, state.vel.z)) }
-        if (airframe.category != PlatformCategory.NAVAL_USV && airframe.category != PlatformCategory.LAND_UGV && state.pos.y > 420f) {
-            state.pos = Vec3(state.pos.x, 420f, state.pos.z)
+        val maxAlt = if (airframe.category == PlatformCategory.FIGHTER_JET) 850f else 420f
+        if (airframe.category != PlatformCategory.NAVAL_USV && airframe.category != PlatformCategory.LAND_UGV && state.pos.y > maxAlt) {
+            state.pos = Vec3(state.pos.x, maxAlt, state.pos.z)
             state.vel = Vec3(state.vel.x, min(0f, state.vel.y), state.vel.z)
         }
 
@@ -493,6 +529,162 @@ class DronePhysics(
     }
 
     // -----------------------------------------------------------------------
+    // 3b. FIGHTER JET (F-22X Raptor / SU-37 Viper) — True Aero + Runway Ops
+    // -----------------------------------------------------------------------
+    private fun stepFighterJet(
+        dt: Float, rawInput: PilotInput, world: BiomeWorld, settings: SimSettings,
+        timeSec: Float, wind: Vec3, supportY: Float
+    ): Boolean {
+        val pitchCmd = shapeStick(rawInput.pitch, settings.stickDeadzone, settings.stickExpo) * (if (settings.invertPitch) -1f else 1f)
+        val rollCmd = shapeStick(rawInput.roll, settings.stickDeadzone, settings.stickExpo)
+        val yawCmd = shapeStick(rawInput.yaw, settings.stickDeadzone, settings.stickExpo)
+
+        // Smooth control-surface deflection visual targets
+        val surfSm = (dt * 12f).coerceIn(0f, 1f)
+        state.aileronDefl += (rollCmd - state.aileronDefl) * surfSm
+        state.elevatorDefl += (pitchCmd - state.elevatorDefl) * surfSm
+        state.rudderDefl += (yawCmd - state.rudderDefl) * surfSm
+
+        // Throttle lever (throttle stick >0.55 pushes up, <0.45 pulls back to idle/brake; or direct high thrust >0.82 = AB)
+        if (abs(rawInput.throttle - 0.5f) > 0.06f) {
+            cruiseThrottle = (cruiseThrottle + (rawInput.throttle - 0.5f) * 1.65f * dt).coerceIn(0.0f, 1.0f)
+        }
+        state.engineSpool += (cruiseThrottle - state.engineSpool) * (dt * 2.4f)
+        state.rotorRpmNorm.fill(state.engineSpool)
+        state.afterburner = state.engineSpool > 0.82f
+        state.airbrake = state.engineSpool < 0.16f && state.speedMs > 28f
+
+        val density = world.airDensityRatio(state.pos.y)
+        val relVel = state.vel - wind
+        val airspeed = max(0.1f, relVel.length())
+        state.machRatio = airspeed / 340f
+        val mass = airframe.massKg
+        val wingArea = 10.5f // tuned for realistic Vr ≈ 50 m/s rotation on 540-580m runway
+        val gearClearance = 2.35f
+        val aglGear = state.pos.y - supportY
+        val grounded = aglGear <= gearClearance + 0.45f && state.vel.y <= 3.5f
+
+        val fwd = state.rot.rotate(Vec3.FORWARD)
+        val up = state.rot.rotate(Vec3.UP)
+        val right = state.rot.rotate(Vec3.RIGHT)
+        val euler = state.rot.toYawPitchRoll()
+        val fwdSpeed = state.vel.dot(fwd)
+
+        // Thrust (1.65x with afterburner lit!)
+        val abMult = if (state.afterburner) 1.65f else 1.0f
+        val thrustN = state.engineSpool * airframe.maxThrustN * abMult * density
+
+        if (grounded) {
+            // RUNWAY GROUND ROLL: nosewheel steering, rolling friction, wheel braking, Vr rotation!
+            state.onSurface = true
+            state.stalling = false
+            state.braking = state.engineSpool < 0.22f && fwdSpeed > 2f
+            state.gearDeploy += (1f - state.gearDeploy) * (dt * 3f).coerceIn(0f, 1f)
+
+            val onPaved = world.isOnRunway(state.pos.x, state.pos.z)
+            val rollMu = (if (onPaved) 0.022f else 0.075f) + (if (state.braking) 0.34f else 0f)
+            val q = 0.5f * 1.225f * density * airspeed * airspeed
+            val aoaDegGnd = (euler.y * RAD_TO_DEG).coerceIn(-4f, 14f)
+            state.aoaDeg = aoaDegGnd
+            val clGnd = 0.26f + 0.072f * aoaDegGnd
+            val liftN = q * wingArea * clGnd
+            state.gLoad = (liftN / (mass * gravity)).coerceIn(0f, 2f)
+
+            // Nosewheel steer + rudder authority
+            val steerFactor = (abs(fwdSpeed) / 14f).coerceIn(0f, 1f)
+            val yawRate = -(rollCmd * 0.72f + yawCmd * 0.55f) * steerFactor
+            val targetPitch = if (airspeed > 40f) (pitchCmd * 15f * DEG_TO_RAD).coerceIn(-0.04f, 0.24f) else 0f
+            val nextYaw = euler.x + yawRate * dt
+            val nextPitch = euler.y + (targetPitch - euler.y) * (dt * 4.5f).coerceIn(0f, 1f)
+            val nextRoll = euler.z + (0f - euler.z) * (dt * 6f).coerceIn(0f, 1f)
+            state.rot = Quat.fromYawPitchRoll(nextYaw, nextPitch, nextRoll)
+
+            val dragN = q * wingArea * (0.028f + (if (state.airbrake) 0.12f else 0f)) + rollMu * max(0f, mass * gravity - liftN)
+            val gFwd = Vec3(-sin(nextYaw), 0f, -cos(nextYaw))
+            val ax = (thrustN - dragN) / mass
+            val newSpd = (fwdSpeed + ax * dt).coerceIn(0f, airframe.maxSpeedMs)
+            val liftExcessAccel = ((liftN - mass * gravity) / mass).coerceAtLeast(0f)
+            val shouldLiftoff = liftN >= mass * gravity * 0.96f && (nextPitch > 0.055f || airspeed > 58f)
+
+            val vy = if (shouldLiftoff) max(1.8f, liftExcessAccel * 0.45f + sin(nextPitch) * newSpd * 0.55f) else 0f
+            state.vel = gFwd * newSpd + Vec3(0f, vy, 0f)
+            state.pos = Vec3(state.pos.x + state.vel.x * dt, max(supportY + gearClearance, state.pos.y + vy * dt), state.pos.z + state.vel.z * dt)
+            state.wheelSpinRad = (state.wheelSpinRad + newSpd * dt / 0.48f) % 628.3185f
+            if (shouldLiftoff) state.onSurface = false
+            return resolveAirCollisions(world, settings, timeSec, 1.4f)
+        }
+
+        // AIRBORNE FIGHTER AERO: exact L=q·S·CL(α), wave drag, coordinated ω = g·tan(φ)/V turn!
+        state.onSurface = false
+        state.braking = false
+        val targetGear = if (aglGear < 12f && airspeed < 95f) 1f else 0f
+        state.gearDeploy += (targetGear - state.gearDeploy) * (dt * 1.4f).coerceIn(0f, 1f)
+
+        val maxBank = 82f * DEG_TO_RAD
+        val pitchAuthority = if (airframe == AirframeType.JET_VIPER) 118f else 102f // SU-37 thrust vectoring agility
+        val pitchRate = pitchCmd * pitchAuthority * DEG_TO_RAD * settings.stickSensitivity
+        val rollRate = if (flightMode == FlightMode.ACRO) {
+            -rollCmd * 210f * DEG_TO_RAD * settings.stickSensitivity
+        } else {
+            val targetBank = -rollCmd * maxBank
+            clampAngleRad(targetBank - euler.z) * 5.2f
+        }
+        val clampedBank = euler.z.coerceIn(-1.24f, 1.24f)
+        val bankTurnYaw = (gravity * tan(clampedBank)) / max(32f, airspeed)
+        val rudderYaw = -yawCmd * 46f * DEG_TO_RAD
+
+        state.omega = state.omega.lerp(Vec3(pitchRate, bankTurnYaw + rudderYaw, rollRate), (dt * 6.5f).coerceIn(0f, 1f))
+        state.rot = state.rot.integrateBodyOmega(state.omega, dt)
+
+        val fwdAir = max(1f, relVel.dot(fwd))
+        val aoaRad = atan2(-relVel.dot(up), fwdAir).coerceIn(-0.48f, 0.62f)
+        state.aoaDeg = aoaRad * RAD_TO_DEG
+
+        val stallRad = if (airframe == AirframeType.JET_VIPER) 24f * DEG_TO_RAD else 20f * DEG_TO_RAD
+        state.stalling = airspeed < 34f || abs(aoaRad) > stallRad
+        val cl = if (abs(aoaRad) <= stallRad) {
+            0.28f + 4.8f * aoaRad
+        } else {
+            val s = if (aoaRad > 0) 1f else -1f
+            s * (1.28f - (abs(aoaRad) - stallRad) * 1.4f).coerceAtLeast(0.32f)
+        }
+        val q = 0.5f * 1.225f * density * airspeed * airspeed
+        val liftForceN = q * wingArea * cl
+        val waveCd = if (state.machRatio > 0.60f) (state.machRatio - 0.60f) * (state.machRatio - 0.60f) * 2.4f else 0f
+        val cd = 0.024f + (cl * cl) / (PI.toFloat() * 0.80f * 4.2f) + waveCd +
+            (if (state.airbrake) 0.12f else 0f) + (if (state.gearDeploy > 0.3f) 0.018f else 0f) + (if (state.stalling) 0.16f else 0f)
+        val dragForceN = q * wingArea * cd
+
+        state.gLoad = ((liftForceN / (mass * gravity)) + abs(state.omega.y * airspeed) / (gravity * 3.5f)).coerceIn(-3.5f, 9.5f)
+        val liftDir = (up - relVel.normalized() * up.dot(relVel.normalized())).normalized()
+        val sideSlip = relVel.dot(right)
+        val sideForce = right * (-sideSlip * mass * 2.2f)
+
+        val totalAccel = (fwd * thrustN + liftDir * liftForceN - relVel.normalized() * dragForceN + sideForce) / mass +
+            Vec3(0f, -gravity, 0f)
+
+        if (state.stalling && airspeed < 32f) {
+            state.rot = state.rot.integrateBodyOmega(Vec3(-0.42f, 0f, 0f), dt)
+        }
+        state.vel = state.vel + totalAccel * dt
+        val vNow = state.vel.length()
+        if (vNow > airframe.maxSpeedMs) state.vel = state.vel * (airframe.maxSpeedMs / vNow)
+        state.pos = state.pos + state.vel * dt
+        state.groundEffectActive = aglGear < 11f
+        state.vortexRingActive = false
+
+        // Safe soft runway touchdown gear check instead of crashing when landing gently!
+        if (world.isOnRunway(state.pos.x, state.pos.z) && state.pos.y <= supportY + gearClearance && -state.vel.y < 9.5f && abs(euler.z) < 0.35f) {
+            state.pos = Vec3(state.pos.x, supportY + gearClearance, state.pos.z)
+            state.vel = Vec3(state.vel.x, 0f, state.vel.z)
+            state.onSurface = true
+            state.gearDeploy = 1f
+            return false
+        }
+        return resolveAirCollisions(world, settings, timeSec, if (state.gearDeploy > 0.6f) gearClearance else 1.4f)
+    }
+
+    // -----------------------------------------------------------------------
     // 4. NAVAL SURFACE DRONE USV (MSV-4 Corsair) — 4-point Gerstner buoyancy
     // -----------------------------------------------------------------------
     private fun stepNavalUsv(
@@ -676,6 +868,16 @@ class DronePhysics(
                     blocked = true; hit = true; break
                 }
             }
+            if (!blocked) {
+                val sBoxes = world.chunkStreamer.activeBoxes
+                for (i in sBoxes.indices) {
+                    val b = sBoxes[i]
+                    if (nextPos.y < b.topY - 0.5f && nextPos.x > b.minX - collRad && nextPos.x < b.maxX + collRad &&
+                        nextPos.z > b.minZ - collRad && nextPos.z < b.maxZ + collRad) {
+                        blocked = true; hit = true; break
+                    }
+                }
+            }
             if (blocked) {
                 state.vel = Vec3(-nextVelX * 0.3f, 0f, -nextVelZ * 0.3f)
             } else {
@@ -723,31 +925,35 @@ class DronePhysics(
         }
 
         val droneRadius = airframe.armLengthM * 1.45f
-        for (i in world.boxes.indices) {
-            val b = world.boxes[i]
-            if (state.pos.y < b.topY - 0.6f && state.pos.y > b.baseY - 0.5f &&
-                state.pos.x > b.minX - droneRadius && state.pos.x < b.maxX + droneRadius &&
-                state.pos.z > b.minZ - droneRadius && state.pos.z < b.maxZ + droneRadius
-            ) {
-                val dxL = abs(state.pos.x - (b.minX - droneRadius))
-                val dxR = abs((b.maxX + droneRadius) - state.pos.x)
-                val dzN = abs(state.pos.z - (b.minZ - droneRadius))
-                val dzS = abs((b.maxZ + droneRadius) - state.pos.z)
-                val minPen = min(min(dxL, dxR), min(dzN, dzS))
-                val impactSpeed = state.vel.lengthXZ()
-                when (minPen) {
-                    dxL -> { state.pos = Vec3(b.minX - droneRadius, state.pos.y, state.pos.z); state.vel = Vec3(-abs(state.vel.x) * 0.45f, state.vel.y, state.vel.z) }
-                    dxR -> { state.pos = Vec3(b.maxX + droneRadius, state.pos.y, state.pos.z); state.vel = Vec3(abs(state.vel.x) * 0.45f, state.vel.y, state.vel.z) }
-                    dzN -> { state.pos = Vec3(state.pos.x, state.pos.y, b.minZ - droneRadius); state.vel = Vec3(state.vel.x, state.vel.y, -abs(state.vel.z) * 0.45f) }
-                    else -> { state.pos = Vec3(state.pos.x, state.pos.y, b.maxZ + droneRadius); state.vel = Vec3(state.vel.x, state.vel.y, abs(state.vel.z) * 0.45f) }
-                }
-                if (impactSpeed > 6.5f) {
-                    state.lastImpactSpeed = impactSpeed
-                    applyDamage((impactSpeed - 4f) * 6.5f, settings.crashDamageEnabled)
-                    collidedHard = true
+        fun checkBoxList(list: List<com.aerostrike.sim.core.world.WorldBox>) {
+            for (i in list.indices) {
+                val b = list[i]
+                if (state.pos.y < b.topY - 0.6f && state.pos.y > b.baseY - 0.5f &&
+                    state.pos.x > b.minX - droneRadius && state.pos.x < b.maxX + droneRadius &&
+                    state.pos.z > b.minZ - droneRadius && state.pos.z < b.maxZ + droneRadius
+                ) {
+                    val dxL = abs(state.pos.x - (b.minX - droneRadius))
+                    val dxR = abs((b.maxX + droneRadius) - state.pos.x)
+                    val dzN = abs(state.pos.z - (b.minZ - droneRadius))
+                    val dzS = abs((b.maxZ + droneRadius) - state.pos.z)
+                    val minPen = min(min(dxL, dxR), min(dzN, dzS))
+                    val impactSpeed = state.vel.lengthXZ()
+                    when (minPen) {
+                        dxL -> { state.pos = Vec3(b.minX - droneRadius, state.pos.y, state.pos.z); state.vel = Vec3(-abs(state.vel.x) * 0.45f, state.vel.y, state.vel.z) }
+                        dxR -> { state.pos = Vec3(b.maxX + droneRadius, state.pos.y, state.pos.z); state.vel = Vec3(abs(state.vel.x) * 0.45f, state.vel.y, state.vel.z) }
+                        dzN -> { state.pos = Vec3(state.pos.x, state.pos.y, b.minZ - droneRadius); state.vel = Vec3(state.vel.x, state.vel.y, -abs(state.vel.z) * 0.45f) }
+                        else -> { state.pos = Vec3(state.pos.x, state.pos.y, b.maxZ + droneRadius); state.vel = Vec3(state.vel.x, state.vel.y, abs(state.vel.z) * 0.45f) }
+                    }
+                    if (impactSpeed > 6.5f) {
+                        state.lastImpactSpeed = impactSpeed
+                        applyDamage((impactSpeed - 4f) * 6.5f, settings.crashDamageEnabled)
+                        collidedHard = true
+                    }
                 }
             }
         }
+        checkBoxList(world.boxes)
+        checkBoxList(world.chunkStreamer.activeBoxes)
         return collidedHard
     }
 

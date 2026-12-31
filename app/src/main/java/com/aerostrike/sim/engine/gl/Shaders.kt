@@ -55,9 +55,9 @@ vec3 acesToneMap(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-vec3 sampleEquirect(vec3 dir) {
+vec3 sampleEquirect(vec3 dir, float drift) {
     vec3 d = normalize(dir);
-    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5 + uTime * 0.0006, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5 + drift, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
     return pow(max(texture(uEnvMap, uv).rgb, vec3(0.0)), vec3(2.2));
 }
 
@@ -67,20 +67,25 @@ void main() {
     float h = clamp(dir.y, 0.0, 1.0);
     float sunAmt = max(dot(dir, sDir), 0.0);
 
-    // Real 360° photographic Poly Haven HDRI skybox!
-    vec3 envPhoto = sampleEquirect(dir);
+    // Crisp 2048x1024 photographic Poly Haven pure-sky panorama with gentle cloud drift!
+    float drift = uTime * 0.00055;
+    vec3 envPhoto = sampleEquirect(dir, drift);
     vec3 atmos = mix(srgbToLin(uSkyHorizon), srgbToLin(uSkyZenith), pow(h, 0.52));
-    // Gently tint photographic sky toward active sun/weather/time-of-day mood
-    vec3 col = mix(envPhoto, envPhoto * mix(vec3(1.0), atmos * 1.45, 0.42), 0.45);
-    col = mix(col, atmos * 0.85, clamp((1.0 - smoothstep(0.0, 0.14, h)) * 0.55, 0.0, 0.65));
 
-    // Dynamic solar disc + atmospheric Mie halo
-    col += srgbToLin(uSunColor) * (pow(sunAmt, 16.0) * 0.24 + pow(sunAmt, 480.0) * 2.8) * (1.0 - uCloudCov * 0.72) * (1.0 - uNightFactor * 0.9);
+    // Preserve vivid natural blue sky & bright sunlit clouds on clear days; tint heavily only in storm/fog/night!
+    float weatherTint = clamp((uCloudCov - 0.30) * 1.15 + uNightFactor * 0.70, 0.0, 0.78);
+    vec3 col = mix(envPhoto * 1.08, envPhoto * mix(vec3(1.0), atmos * 1.35, 0.58), weatherTint);
+    // Subtle horizon aerial blend so distant terrain melts naturally into sky photo
+    col = mix(col, mix(envPhoto, atmos, 0.45), (1.0 - smoothstep(0.0, 0.11, h)) * 0.52);
+
+    // Sharp photorealistic solar disc + warm Mie atmospheric corona
+    float clearSun = (1.0 - uCloudCov * 0.75) * (1.0 - uNightFactor * 0.92);
+    col += srgbToLin(uSunColor) * (pow(sunAmt, 12.0) * 0.18 + pow(sunAmt, 96.0) * 0.48 + pow(sunAmt, 900.0) * 4.2) * clearSun;
 
     if (uOpticsMode == 1 || uOpticsMode == 2) {
         col = vec3(dot(col, vec3(0.299, 0.587, 0.114)) * 0.16);
     } else {
-        col = pow(acesToneMap(col * 1.18), vec3(1.0 / 2.2));
+        col = pow(acesToneMap(col * 1.16), vec3(1.0 / 2.2));
     }
     FragColor = vec4(col, 1.0);
 }

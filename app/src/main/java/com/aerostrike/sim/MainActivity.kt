@@ -383,7 +383,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onQuickSandbox = if (engine.activeSpec.category == PlayModeCategory.OPEN_WORLD) {
                                         { audio.playUiClick(); showSandbox = !showSandbox }
-                                    } else null
+                                    } else null,
+                                    onDeployFlares = { engine.deployFlares() }
                                 )
                             }
 

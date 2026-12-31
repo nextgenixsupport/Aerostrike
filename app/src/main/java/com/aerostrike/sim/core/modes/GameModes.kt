@@ -37,6 +37,7 @@ data class MissionSpec(
     val enemyTanks: Int = 0,
     val enemyBoats: Int = 0,
     val enemyInterceptors: Int = 0,
+    val enemyJets: Int = 0,
     val rangeTargets: Int = 0,
     val gateCount: Int = 0,
     val targetHoldSec: Float = 0f,
@@ -277,7 +278,8 @@ object MissionCatalog {
             enemyTrucks = 2,
             enemyTanks = 1,
             enemyInterceptors = 3,
-            enemyTurrets = 1
+            enemyTurrets = 1,
+            enemyJets = 1
         ),
         MissionSpec(
             id = "mis_summit_relay",
@@ -304,16 +306,17 @@ object MissionCatalog {
             biome = BiomeType.MOUNTAIN,
             weather = WeatherType.STORM,
             timeOfDay = TimeOfDayPreset.NIGHT,
-            briefing = "Final alpine operation. Fight lightning squalls and dense air defense to shatter the western ridge citadel.",
+            briefing = "Final alpine operation. Fight lightning squalls, air defense, and enemy fighter CAP to shatter the western ridge citadel.",
             objectiveKind = ObjectiveKind.DESTROY_TARGETS,
-            objectiveText = "Purge 3 AA, 2 radars, 2 tanks & 3 drones",
-            parTimeSec = 250f,
-            goldScore = 4400,
+            objectiveText = "Purge 3 AA, 2 radars, 2 tanks, 3 drones & 2 jets",
+            parTimeSec = 265f,
+            goldScore = 4900,
             enemyTurrets = 3,
             enemyRadars = 2,
             enemyTrucks = 2,
             enemyTanks = 2,
-            enemyInterceptors = 3
+            enemyInterceptors = 3,
+            enemyJets = 2
         )
     )
 
@@ -329,7 +332,7 @@ object MissionCatalog {
         biome = biome,
         weather = weather,
         timeOfDay = timeOfDay,
-        briefing = "Unrestricted 4 km × 4 km sandbox across ${biome.label}. Experiment with air, naval, and armored land vehicles, live weather, and AI.",
+        briefing = "Vast 7.2 km × 7.2 km chunk-streamed sandbox with airport runway, fighter jets, naval craft, and armored land vehicles.",
         objectiveKind = ObjectiveKind.FREE_ROAM,
         objectiveText = "Free exploration & combat sandbox",
         parTimeSec = 0f,
@@ -340,6 +343,7 @@ object MissionCatalog {
         enemyTanks = if (biome == BiomeType.COAST) 0 else 1,
         enemyBoats = if (biome == BiomeType.COAST) 2 else 0,
         enemyInterceptors = 2,
+        enemyJets = 2,
         infiniteAmmo = true
     )
 

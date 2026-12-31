@@ -24,6 +24,7 @@ enum class PlatformCategory(val label: String, val shortCode: String) {
     MULTIROTOR("Multirotor", "MR"),
     VTOL("VTOL Tilt-Rotor", "VTOL"),
     FIXED_WING("Fixed-Wing", "FW"),
+    FIGHTER_JET("Fighter Jet", "JET"),
     NAVAL_USV("Naval Drone", "USV"),
     LAND_UGV("Land Drone", "UGV")
 }
@@ -112,6 +113,40 @@ enum class AirframeType(
         batteryCapacitySec = 600f,
         baseRotorHz = 118f,
         role = "Fixed-wing UCAV · High-speed lift & dive"
+    ),
+    JET_RAPTOR(
+        displayName = "F-22X Raptor",
+        code = "JET",
+        category = PlatformCategory.FIGHTER_JET,
+        massKg = 1950f,
+        maxThrustN = 28500f,
+        maxSpeedMs = 240f,
+        dragCoeff = 0.024f,
+        armLengthM = 5.4f,
+        rotorCount = 0,
+        maxAmmo = 640,
+        maxBombs = 12,
+        maxHealth = 220f,
+        batteryCapacitySec = 960f,
+        baseRotorHz = 180f,
+        role = "Stealth fighter · Afterburner & Mach cone"
+    ),
+    JET_VIPER(
+        displayName = "SU-37 Viper",
+        code = "FGT",
+        category = PlatformCategory.FIGHTER_JET,
+        massKg = 1820f,
+        maxThrustN = 27000f,
+        maxSpeedMs = 228f,
+        dragCoeff = 0.026f,
+        armLengthM = 5.0f,
+        rotorCount = 0,
+        maxAmmo = 580,
+        maxBombs = 12,
+        maxHealth = 205f,
+        batteryCapacitySec = 920f,
+        baseRotorHz = 196f,
+        role = "Air superiority · Thrust-vector dogfight"
     ),
     NAVAL_CORSAIR(
         displayName = "MSV-4 Corsair",
@@ -305,7 +340,7 @@ data class SimSettings(
     val shadowQuality: Int = 1, // 0=Off, 1=1024, 2=2048
     val renderScale: Float = 1.0f,
     val particleDensity: Float = 0.85f,
-    val viewDistanceM: Float = 1550f,
+    val viewDistanceM: Float = 1850f,
     val dynamicFov: Boolean = true,
     val showFpsOverlay: Boolean = false,
 
@@ -345,7 +380,7 @@ data class SimSettings(
         shadowQuality = shadowQuality.coerceIn(0, 2),
         renderScale = renderScale.coerceIn(0.65f, 1.0f),
         particleDensity = particleDensity.coerceIn(0.25f, 1.5f),
-        viewDistanceM = viewDistanceM.coerceIn(700f, 2600f),
+        viewDistanceM = viewDistanceM.coerceIn(700f, 3200f),
         hudOpacity = hudOpacity.coerceIn(0.35f, 1.0f),
         hudScale = hudScale.coerceIn(0.8f, 1.25f),
         masterVolume = masterVolume.coerceIn(0f, 1f),
@@ -366,7 +401,7 @@ data class SimSettings(
             shadowQuality = 0,
             renderScale = 0.8f,
             particleDensity = 0.45f,
-            viewDistanceM = 1100f
+            viewDistanceM = 1200f
         )
         GraphicsPreset.BALANCED -> copy(
             graphicsPreset = preset,
@@ -374,7 +409,7 @@ data class SimSettings(
             shadowQuality = 1,
             renderScale = 1.0f,
             particleDensity = 0.85f,
-            viewDistanceM = 1550f
+            viewDistanceM = 1850f
         )
         GraphicsPreset.ULTRA -> copy(
             graphicsPreset = preset,
@@ -382,7 +417,7 @@ data class SimSettings(
             shadowQuality = 2,
             renderScale = 1.0f,
             particleDensity = 1.3f,
-            viewDistanceM = 2300f
+            viewDistanceM = 2800f
         )
         GraphicsPreset.CUSTOM -> copy(graphicsPreset = preset)
     }

@@ -228,6 +228,17 @@ class BallisticsSystem(
                     break
                 }
             }
+            if (!roofHit) {
+                val sBoxes = world.chunkStreamer.activeBoxes
+                for (bi in sBoxes.indices) {
+                    val box = sBoxes[bi]
+                    if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ && y <= box.topY && y >= box.baseY) {
+                        roofHit = true
+                        roofY = box.topY
+                        break
+                    }
+                }
+            }
             if (roofHit || y <= groundY) {
                 valid = true
                 hitPos = Vec3(x, if (roofHit) roofY else groundY, z)
@@ -267,11 +278,23 @@ class BallisticsSystem(
                 p.active = false
                 continue
             }
+            var bHit = false
             for (bi in world.boxes.indices) {
                 if (world.boxes[bi].contains(p.pos, 0f)) {
                     impactsOut.add(ImpactEvent(p.pos, false, false))
                     p.active = false
+                    bHit = true
                     break
+                }
+            }
+            if (!bHit) {
+                val sBoxes = world.chunkStreamer.activeBoxes
+                for (bi in sBoxes.indices) {
+                    if (sBoxes[bi].contains(p.pos, 0f)) {
+                        impactsOut.add(ImpactEvent(p.pos, false, false))
+                        p.active = false
+                        break
+                    }
                 }
             }
         }
@@ -318,6 +341,15 @@ class BallisticsSystem(
                 if (world.boxes[bi].contains(b.pos, 0.25f)) {
                     hitBox = true
                     break
+                }
+            }
+            if (!hitBox) {
+                val sBoxes = world.chunkStreamer.activeBoxes
+                for (bi in sBoxes.indices) {
+                    if (sBoxes[bi].contains(b.pos, 0.25f)) {
+                        hitBox = true
+                        break
+                    }
                 }
             }
             if (hitBox || b.pos.y <= surfY) {

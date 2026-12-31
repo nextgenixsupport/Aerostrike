@@ -75,7 +75,7 @@ private enum class FleetFilter(val label: String) {
 
 private fun matchesFilter(af: AirframeType, f: FleetFilter): Boolean = when (f) {
     FleetFilter.ALL -> true
-    FleetFilter.AIR -> af.category == PlatformCategory.MULTIROTOR || af.category == PlatformCategory.VTOL || af.category == PlatformCategory.FIXED_WING
+    FleetFilter.AIR -> af.category == PlatformCategory.MULTIROTOR || af.category == PlatformCategory.VTOL || af.category == PlatformCategory.FIXED_WING || af.category == PlatformCategory.FIGHTER_JET
     FleetFilter.NAVAL -> af.category == PlatformCategory.NAVAL_USV
     FleetFilter.LAND -> af.category == PlatformCategory.LAND_UGV
 }
@@ -177,7 +177,7 @@ fun MainMenuScreen(
                                 .border(1.dp, AeroPalette.OutlineStrong, RoundedCornerShape(3.dp))
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         ) {
-                            Text("v4.0", style = AeroType.TelemetrySmall, color = hc.primary)
+                            Text("v5.0", style = AeroType.TelemetrySmall, color = hc.primary)
                         }
                     }
                     Text("MULTI-DOMAIN COMBAT SIMULATOR", style = AeroType.LabelCaps.copy(fontSize = 11.sp), color = AeroPalette.OnSurfaceMuted)
@@ -204,7 +204,7 @@ fun MainMenuScreen(
 
                 // Environment chips
                 StatusChip(
-                    label = "${selectedBiome.label.uppercase()} · 4KM",
+                    label = "${selectedBiome.label.uppercase()} · 7.2KM",
                     color = hc.primary,
                     onClick = onOpenHangar
                 )
@@ -287,7 +287,7 @@ fun MainMenuScreen(
             )
 
             Spacer(modifier = Modifier.height(1.dp))
-            SpecBar("SPD", (selectedAirframe.maxSpeedMs / 82f).coerceIn(0.12f, 1f), "${selectedAirframe.maxSpeedMs.toInt()} m/s", hc.primary)
+            SpecBar("SPD", (selectedAirframe.maxSpeedMs / 240f).coerceIn(0.10f, 1f), "${selectedAirframe.maxSpeedMs.toInt()} m/s", hc.primary)
             SpecBar("ARM", (selectedAirframe.maxHealth / 420f).coerceIn(0.12f, 1f), "${selectedAirframe.maxHealth.toInt()} HP", AeroPalette.NominalGreen)
             SpecBar("ORD", (selectedAirframe.maxBombs / 16f).coerceIn(0.15f, 1f), "${selectedAirframe.maxAmmo}R / ${selectedAirframe.maxBombs}P", AeroPalette.CautionAmber)
 
@@ -327,7 +327,7 @@ fun MainMenuScreen(
         ) {
             MenuRailButton(
                 title = "DEPLOY FREE ROAM",
-                subtitle = "${selectedBiome.label} · 4×4 km Sandbox",
+                subtitle = "${selectedBiome.label} · 7.2km Streaming World",
                 icon = Icons.Default.Explore,
                 primary = true,
                 onClick = onLaunchOpenWorld
@@ -348,7 +348,7 @@ fun MainMenuScreen(
             )
             MenuRailButton(
                 title = "HANGAR & MAPS",
-                subtitle = "10 Air / Naval / Land Units",
+                subtitle = "12 Jets, Drones, Ships & Armor",
                 icon = Icons.Default.Garage,
                 primary = false,
                 onClick = onOpenHangar
@@ -410,7 +410,7 @@ fun HangarScreen(
                 }
                 Column {
                     Text("HANGAR & FLEET", style = AeroType.Headline, color = AeroPalette.OnSurfacePrimary)
-                    Text("${selectedAirframe.displayName}  ·  ${selectedBiome.label.uppercase()} 4×4 KM", style = AeroType.TelemetrySmall, color = hc.primary)
+                    Text("${selectedAirframe.displayName}  ·  ${selectedBiome.label.uppercase()} 7.2×7.2 KM", style = AeroType.TelemetrySmall, color = hc.primary)
                 }
             }
         }
@@ -429,7 +429,7 @@ fun HangarScreen(
             Text(selectedAirframe.displayName, style = AeroType.Title.copy(fontWeight = FontWeight.Bold), color = AeroPalette.OnSurfacePrimary)
             Text(selectedAirframe.role, style = AeroType.LabelCaps.copy(letterSpacing = 0.2.sp), color = AeroPalette.OnSurfaceSecondary)
             Spacer(modifier = Modifier.height(1.dp))
-            SpecBar("SPD", (selectedAirframe.maxSpeedMs / 82f).coerceIn(0.12f, 1f), "${selectedAirframe.maxSpeedMs.toInt()} m/s", hc.primary)
+            SpecBar("SPD", (selectedAirframe.maxSpeedMs / 240f).coerceIn(0.10f, 1f), "${selectedAirframe.maxSpeedMs.toInt()} m/s", hc.primary)
             SpecBar("ARM", (selectedAirframe.maxHealth / 420f).coerceIn(0.12f, 1f), "${selectedAirframe.maxHealth.toInt()} HP", AeroPalette.NominalGreen)
             SpecBar("AMO", (selectedAirframe.maxAmmo / 660f).coerceIn(0.15f, 1f), "${selectedAirframe.maxAmmo} rds", AeroPalette.CautionAmber)
             SpecBar("ORD", (selectedAirframe.maxBombs / 16f).coerceIn(0.15f, 1f), "${selectedAirframe.maxBombs} shells", AeroPalette.ThreatOrange)
@@ -501,7 +501,7 @@ fun HangarScreen(
                     }
                 }
 
-                Text("OPERATION MAP (4.0 × 4.0 KM)", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
+                Text("OPERATION MAP (7.2 × 7.2 KM + STREAM)", style = AeroType.LabelCaps, color = AeroPalette.OnSurfaceMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (b in BiomeType.entries) {
                         val sel = b == selectedBiome
@@ -767,7 +767,7 @@ fun BriefingScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         BriefingTag(selectedMission.code, hc.primary)
-                        BriefingTag("${selectedMission.biome.label.uppercase()} · 4KM", AeroPalette.OnSurfaceSecondary)
+                        BriefingTag("${selectedMission.biome.label.uppercase()} · 7.2KM", AeroPalette.OnSurfaceSecondary)
                         BriefingTag(selectedMission.weather.label.uppercase(), AeroPalette.CautionAmber)
                         BriefingTag(selectedMission.timeOfDay.label.uppercase(), AeroPalette.OnSurfaceSecondary)
                         if (selectedMission.requiresAirPlatform) {
